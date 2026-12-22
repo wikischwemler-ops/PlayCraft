@@ -19,6 +19,7 @@ pub fn redirect_target(url: &str) -> anyhow::Result<String> {
     let (status, _, location) = request(url, "text/html", true)?;
     match location {
         Some(l) if (300..400).contains(&status) => Ok(l),
+        _ if status == 404 => anyhow::bail!("there is no public release yet"),
         _ => anyhow::bail!("{} answered with status {status}", host_of(url)),
     }
 }

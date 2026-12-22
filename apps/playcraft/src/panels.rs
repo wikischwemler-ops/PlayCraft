@@ -291,6 +291,7 @@ pub fn playlist(app: &mut App, ctx: &egui::Context) {
             }
             if let Some(i) = play {
                 app.list.select(i);
+                app.chosen = true;
                 app.open_current(ctx, true);
             }
         });

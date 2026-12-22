@@ -10,7 +10,7 @@ Compared with the video part of the reference player, whose functions were taken
 | --- | --- |
 | Paused: one wheel notch is one picture, both ways | Yes |
 | Ctrl + wheel zooms at the mouse, drag moves, double-click resets | Yes |
-| Play a folder, sorted by name (1, 2, 10), next one opened in advance | Yes |
+| Play a folder, sorted by name (1, 2, 10), next one opened in advance, unplayable files skipped | Yes |
 | Switch between videos in a list | Yes |
 | Speed slider always in view, 0.1x to 4x | Yes |
 
@@ -40,6 +40,7 @@ Compared with the video part of the reference player, whose functions were taken
 | Fill the window without black bars | Built |
 | Rotate; videos of phones are turned upright by themselves | Yes for phone videos, button built |
 | Properties of the file | Yes |
+| Updates: check at start and on request, download, checksum, start of the installer | Check, download and checksum tested against a public release of another program; the whole way not yet, as PlayCraft has no public release |
 | Start page with recent videos and folders | Yes |
 | Light theme, accent colour | No |
 

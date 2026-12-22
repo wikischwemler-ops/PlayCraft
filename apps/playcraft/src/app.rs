@@ -63,6 +63,10 @@ pub struct App {
     upcoming: Option<Engine>,
     pub info: Option<Info>,
     failed: Option<String>,
+    /// Files in a row that could not be played and were skipped.
+    skipped: usize,
+    /// The user chose this file in the list, so its error stays in view.
+    pub chosen: bool,
     frame: Option<Arc<Frame>>,
     renderer: Renderer,
     pub view: View,
@@ -117,6 +121,8 @@ impl App {
             upcoming: None,
             info: None,
             failed: None,
+            skipped: 0,
+            chosen: false,
             frame: None,
             renderer: Renderer::default(),
             view: View::default(),
@@ -213,6 +219,7 @@ impl App {
         }
         if !files.is_empty() {
             files.sort_by(|a, b| playlist::natural_cmp(&file_name(a), &file_name(b)));
+            self.chosen = false;
             self.list.set(files, 0);
             self.auto_next = true;
             self.list_open = true;
@@ -223,6 +230,7 @@ impl App {
     pub fn open_folder(&mut self, ctx: &egui::Context, dir: &Path) {
         match playlist::videos_in(dir) {
             Ok(v) if !v.is_empty() => {
+                self.chosen = false;
                 remember(&mut self.cfg.recent_folders, dir);
                 self.list.set(v, 0);
                 self.auto_next = true;
@@ -266,6 +274,7 @@ impl App {
 
     pub fn go(&mut self, ctx: &egui::Context, step: isize) {
         if self.list.go(step) {
+            self.chosen = false;
             self.open_current(ctx, true);
         }
     }
@@ -1074,10 +1083,25 @@ impl App {
         let Some(e) = &self.engine else { return };
         if self.info.is_none() && self.failed.is_none() {
             match e.status() {
-                Status::Ready(i) => self.info = Some(i),
+                Status::Ready(i) => {
+                    self.info = Some(i);
+                    self.skipped = 0;
+                }
                 Status::Failed(m) => {
                     self.failed = Some(m);
                     self.frame = None;
+                    // a folder goes on after a broken file, but not round and round
+                    let more = self.skipped + 1 < self.list.items().len();
+                    if self.auto_next && !self.chosen && more && self.list.has(1) {
+                        let name = self.list.current().map(|p| file_name(p));
+                        self.skipped += 1;
+                        self.go(ctx, 1);
+                        self.note(format!(
+                            "Skipped, cannot be played: {}",
+                            name.unwrap_or_default()
+                        ));
+                        return;
+                    }
                 }
                 Status::Loading => {}
             }
