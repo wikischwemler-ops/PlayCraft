@@ -1,0 +1,8 @@
+* text=auto
+
+# Git hooks run under sh/Python: always LF
+.githooks/* text eol=lf
+
+*.bmp binary
+*.png binary
+*.mp4 binary
