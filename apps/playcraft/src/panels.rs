@@ -460,6 +460,7 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
         .collapsible(false)
         .resizable(false)
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+        .frame(egui::Frame::window(&ctx.style()).inner_margin(14))
         .show(ctx, |ui| match d {
             Dialog::Equalizer => equalizer(app, ui),
             Dialog::Properties => properties(app, ui),
@@ -489,6 +490,9 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
 }
 
 fn equalizer(app: &mut App, ui: &mut Ui) {
+    let v = ui.visuals_mut();
+    v.widgets.inactive.bg_fill = theme::LINE;
+    v.slider_trailing_fill = true;
     let before = (app.cfg.equalizer_on, app.cfg.equalizer);
     ui.horizontal(|ui| {
         ui.checkbox(&mut app.cfg.equalizer_on, "On");

@@ -24,6 +24,8 @@ use std::time::{Duration, Instant};
 const SPEED: (f64, f64) = (0.1, 4.0);
 /// Speeds the slider sticks to.
 const SPEED_STOPS: [f64; 7] = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0];
+pub const MIN_SIZE: Vec2 = Vec2::new(480.0, 320.0);
+const MIN_MINI: Vec2 = Vec2::new(320.0, 180.0);
 const HIDE_AFTER: Duration = Duration::from_millis(2500);
 
 pub enum Picked {
@@ -85,6 +87,8 @@ pub struct App {
     scrub_playing: Option<bool>,
     /// A single click plays or pauses only if no second click follows.
     click_at: Option<Instant>,
+    /// A menu was open in the last update, so a click only closes it.
+    menu_open: bool,
     active_at: Instant,
     note: Option<(String, Instant)>,
     stats: Stats,
@@ -135,6 +139,7 @@ impl App {
             wheel: 0.0,
             scrub_playing: None,
             click_at: None,
+            menu_open: false,
             active_at: Instant::now(),
             note: None,
             stats: Stats::new(),
@@ -406,6 +411,12 @@ impl App {
             send(ViewportCommand::Decorations(true));
             send(ViewportCommand::InnerSize(self.normal_size));
         }
+        let least = if mode == Mode::Mini {
+            MIN_MINI
+        } else {
+            MIN_SIZE
+        };
+        send(ViewportCommand::MinInnerSize(least));
         send(ViewportCommand::Fullscreen(mode == Mode::Full));
         if mode == Mode::Mini {
             let (w, h) = self.picture_size().unwrap_or((16.0, 9.0));
@@ -613,7 +624,7 @@ impl App {
                 };
                 self.set_mode(&ctx, to);
             }
-        } else if resp.clicked() {
+        } else if resp.clicked() && !self.menu_open {
             self.click_at = Some(Instant::now());
         }
         if let Some(t) = self.click_at {
@@ -803,6 +814,14 @@ impl App {
         let rtl = egui::Layout::right_to_left(egui::Align::Center);
 
         // middle: transport
+        // too narrow for one row: speed and the other buttons go below
+        let narrow = !mini && row.width() < 860.0;
+        let low = if narrow {
+            ui.allocate_exact_size(Vec2::new(row.width(), 40.0), Sense::hover())
+                .0
+        } else {
+            row
+        };
         let half = if mini { 84.0 } else { 160.0 };
         let mid = Rect::from_center_size(row.center(), Vec2::new(half * 2.0, row.height()));
         let mut ui_mid = ui.new_child(part(mid, ltr));
@@ -882,7 +901,9 @@ impl App {
         }
 
         // right: sound, subtitles, list, window
-        let right = Rect::from_min_max(Pos2::new(mid.right() + 8.0, row.top()), row.max);
+        let split = low.left() + (low.width() * 0.42).max(205.0);
+        let edge = if narrow { split } else { mid.right() + 8.0 };
+        let right = Rect::from_min_max(Pos2::new(edge, low.top()), low.max);
         let mut ui_right = ui.new_child(part(right, rtl));
         let u = &mut ui_right;
         let badge = matches!(self.updater.state(), Update::Available(_));
@@ -955,7 +976,8 @@ impl App {
         }
 
         // left: start page and speed
-        let left = Rect::from_min_max(row.min, Pos2::new(mid.left() - 8.0, row.bottom()));
+        let edge = if narrow { split } else { mid.left() - 8.0 };
+        let left = Rect::from_min_max(low.min, Pos2::new(edge, low.bottom()));
         if mini {
             return;
         }
@@ -1067,12 +1089,8 @@ impl App {
         }
         let playing = e.is_playing();
         if e.take_ended() {
-            if self.list.repeat == Repeat::One {
-                e.play();
-            } else if self.auto_next
-                && self.list.items().len() == 1
-                && self.list.repeat == Repeat::All
-            {
+            let alone = self.list.items().len() == 1 && self.list.repeat == Repeat::All;
+            if self.list.repeat == Repeat::One || alone {
                 e.play();
             } else if self.auto_next || self.list.repeat == Repeat::All {
                 self.go(ctx, 1);
@@ -1168,6 +1186,7 @@ impl eframe::App for App {
             }
         }
         crate::panels::dialogs(self, ctx);
+        self.menu_open = ctx.memory(|m| m.any_popup_open());
         if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
             let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, "drop".into()));
             let r = ctx.screen_rect();

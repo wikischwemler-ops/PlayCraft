@@ -16,14 +16,14 @@ fn main() -> anyhow::Result<()> {
                     continue;
                 }
             };
-            let first = v.next()?.map(|s| v.copy(&s)).transpose()?;
+            let first = v.next_sample()?.map(|s| v.copy(&s)).transpose()?;
             let open = t.elapsed().as_secs_f64() * 1e3;
             let mut rate = [0.0; 2];
             for (i, r) in rate.iter_mut().enumerate() {
                 v.seek(0)?;
                 let t = Instant::now();
                 let mut n = 0;
-                while let Some(s) = v.next()? {
+                while let Some(s) = v.next_sample()? {
                     if i == 1 {
                         std::hint::black_box(v.copy(&s)?);
                     }
@@ -39,7 +39,7 @@ fn main() -> anyhow::Result<()> {
                 let target = v.duration / 10 * ((k * 7) % 10);
                 let t = Instant::now();
                 v.seek(target)?;
-                while let Some(s) = v.next()? {
+                while let Some(s) = v.next_sample()? {
                     if s.time + s.duration > target {
                         v.copy(&s)?;
                         break;

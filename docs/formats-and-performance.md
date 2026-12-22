@@ -1,0 +1,58 @@
+# Formats, library choice and measurements
+
+## Which library decodes
+
+| | Media Foundation (chosen) | FFmpeg |
+| --- | --- | --- |
+| Formats | What Windows brings: MP4, MOV, MKV, WebM, AVI, WMV, TS with H.264, VC-1, MPEG-4 and others; more through Store extensions | Nearly everything |
+| Licence | Part of Windows, nothing to ship | LGPL, or GPL with some parts; its terms apply to the shipped files |
+| Patents (H.264, HEVC) | Covered by Windows and its extensions | Left to whoever ships it |
+| Installer | +0 MB | Tens of MB (a full `ffmpeg.exe` as one file: 227 MB) |
+| Hardware decoding | Yes, Direct3D 11 | Yes, Direct3D 11 |
+
+Media Foundation keeps the installer small and free of foreign licence terms. FFmpeg would be the way to more formats, should they be missed.
+
+## Formats
+
+Opened and played here: H.264, HEVC (8 and 10 bit), AV1 (8 and 10 bit), VP9 (8 and 10 bit), MPEG-2, MPEG-4 and WMV in MP4, MKV, WebM, AVI, TS and WMV.
+
+The test computer has the Store extensions for HEVC, AV1, VP9 and MPEG-2. **Without them these formats may not play on another computer**; PlayCraft then shows the message of Windows. HDR videos are mapped to normal brightness; this has been calculated, not compared on a screen. In TS files jumps are less exact.
+
+## Measurements
+
+Release build, Intel Core i5-8365U with UHD Graphics 620, display 1920x1080 at 59 Hz, own test videos.
+
+Decoding without display, pictures per second:
+
+| Video | Processor | Graphics card |
+| --- | --- | --- |
+| H.264 1080p | 126 | 1033 |
+| H.264 1080p, 60/s | 156 | 1118 |
+| HEVC 4K, 10 bit | 60 | 268 |
+| AV1 1080p | 662 | 394 |
+
+With the copy needed for display the graphics card still reaches 256 (H.264 1080p) and 58 (HEVC 4K 10 bit) per second; the last is no faster than the processor (61) but leaves it free. So decoding on the graphics card is the default and can be switched off under *More options*.
+
+Playing in the running player, about 7 seconds each:
+
+| Video | Time between screen updates p50 / p95 / p99 | Pictures left out | Work of the UI p95 |
+| --- | --- | --- | --- |
+| H.264 1080p, 60/s | 16.7 / 17.1 / 17.5 ms | 0 | 0.17 ms |
+| HEVC 4K, 30/s | 16.7 / 17.7 / 18.3 ms | 0 | 0.19 ms |
+| H.264 1080p, 30/s, processor only | 16.7 / 17.4 / 17.8 ms | 0 | 0.22 ms |
+
+The longest single update was 88 to 110 ms and falls into the opening of the video.
+
+Stepping with the wheel, time until the new picture is ready:
+
+| Video | Typical | Longest |
+| --- | --- | --- |
+| H.264 1080p, 60/s | under 0.1 ms | under 0.1 ms |
+| H.264 1080p, 30/s, one key picture every 250 | under 0.1 ms | 321 ms, once at the start of scrolling back |
+| HEVC 4K, 30/s | under 0.1 ms | 567 ms when scrolling faster than it decodes |
+
+Pictures around the shown one are kept ready, so a step only shows the next one; it is on the screen with the next update of the display. A jump on the timeline takes 48 to 148 ms (typical), at most 358 ms.
+
+`cargo run --release -p pc-media --example decode_bench` and `scroll_bench` repeat the first and third table; `PLAYCRAFT_STATS=<file>` makes the player write its own numbers when it closes.
+
+Checked in the running player with numbered pictures: 40 notches forward and 40 back end on the same picture. The tests do the same with B pictures, a single key picture, open groups and changing frame rates.

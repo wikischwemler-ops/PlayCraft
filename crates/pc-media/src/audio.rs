@@ -267,7 +267,7 @@ fn play(o: &Output, r: &AudioReader, track: u32, shared: &Shared) -> Result<bool
                 let p = o.render.GetBuffer(n as u32)? as *mut f32;
                 let out = std::slice::from_raw_parts_mut(p, n * CHANNELS);
                 let step = (gain - volume) / n as f32;
-                for frame in out.chunks_exact_mut(CHANNELS) {
+                for frame in out.as_chunks_mut::<CHANNELS>().0 {
                     volume += step;
                     for v in frame {
                         *v = (queue.pop_front().unwrap_or(0.0) * volume).clamp(-1.0, 1.0);

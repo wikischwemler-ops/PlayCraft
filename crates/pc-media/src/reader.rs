@@ -305,7 +305,7 @@ impl VideoReader {
             // Media Foundation ignores the edit list of MP4 files: pictures come
             // later than meant by the reordering delay of the encoder, usually two
             // pictures. Taking it off keeps sound and picture together.
-            let first = v.next()?.context("this file has no pictures")?;
+            let first = v.next_sample()?.context("this file has no pictures")?;
             if first.time < (0.25 * TICKS) as i64 {
                 v.offset = first.time;
             }
@@ -313,7 +313,7 @@ impl VideoReader {
             let mut gaps = Vec::new();
             let mut last = first.time;
             while gaps.len() < 5 {
-                let Some(s) = v.next()? else { break };
+                let Some(s) = v.next_sample()? else { break };
                 gaps.push(s.time + v.offset - last);
                 last = s.time + v.offset;
             }
@@ -349,7 +349,7 @@ impl VideoReader {
     }
 
     /// Decodes the next picture, None at the end.
-    pub fn next(&mut self) -> Result<Option<Sample>> {
+    pub fn next_sample(&mut self) -> Result<Option<Sample>> {
         // SAFETY: out pointers are valid for the call.
         unsafe {
             loop {

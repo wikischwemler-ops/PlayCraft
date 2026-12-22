@@ -469,7 +469,7 @@ fn start_before(v: &mut VideoReader, t: i64) -> Result<Option<Sample>> {
     for back in [0.0, 2.0, 10.0, f64::MAX] {
         from = (from as f64 - back * TICKS).max(0.0) as i64;
         v.seek(from)?;
-        if let Some(s) = v.next()? {
+        if let Some(s) = v.next_sample()? {
             if s.time <= t || from == 0 {
                 return Ok(Some(s));
             }
@@ -616,7 +616,7 @@ impl Worker<'_> {
                 end = false;
                 break;
             }
-            next = self.fwd.next()?;
+            next = self.fwd.next_sample()?;
         }
         if let Some(l) = last {
             got.push_back(Arc::new(self.fwd.copy(&l)?));
@@ -649,7 +649,7 @@ impl Worker<'_> {
             (last, late)
         };
         let mut next = if self.in_place {
-            self.fwd.next()?
+            self.fwd.next_sample()?
         } else {
             self.in_place = true;
             start_before(&mut self.fwd, last)?
@@ -659,7 +659,7 @@ impl Worker<'_> {
                 self.in_place = false;
                 return Ok(());
             }
-            next = self.fwd.next()?;
+            next = self.fwd.next_sample()?;
         }
         let Some(sample) = next else {
             self.shared.lock().at_end = true;
@@ -689,7 +689,7 @@ impl Worker<'_> {
                     return Ok(());
                 }
                 dropped += 1;
-                n = self.fwd.next()?;
+                n = self.fwd.next_sample()?;
             }
             self.in_place = false;
             return Ok(());
@@ -743,7 +743,7 @@ impl Worker<'_> {
         };
         let sample = match b.first.take() {
             Some(s) => Some(s),
-            None => v.next()?,
+            None => v.next_sample()?,
         };
         if let Some(s) = sample.filter(|s| s.time < b.until) {
             // far away pictures would be thrown out again: do not copy them

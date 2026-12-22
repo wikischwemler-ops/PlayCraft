@@ -1,3 +1,10 @@
+
+* text=auto eol=lf
+*.bat text eol=crlf
+*.png binary
+*.bmp binary
+*.mp4 binary
+*.ico binary
 * text=auto
 
 # Git hooks run under sh/Python: always LF

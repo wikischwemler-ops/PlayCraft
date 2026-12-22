@@ -20,7 +20,7 @@ fn main() -> anyhow::Result<()> {
             v.seek(to)?;
             let mut times = Vec::new();
             for _ in 0..5 {
-                match v.next()? {
+                match v.next_sample()? {
                     Some(s) => times.push(s.time as f64 / TICKS),
                     None => break,
                 }

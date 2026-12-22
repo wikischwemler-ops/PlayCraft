@@ -44,7 +44,7 @@ pub fn load(path: &Path) -> std::io::Result<Vec<Cue>> {
 /// UTF-8 or UTF-16 with a mark at the start, otherwise UTF-8, otherwise Windows-1252.
 fn decode(b: &[u8]) -> String {
     let wide = |f: fn([u8; 2]) -> u16| {
-        let v: Vec<u16> = b[2..].chunks_exact(2).map(|c| f([c[0], c[1]])).collect();
+        let v: Vec<u16> = b[2..].as_chunks::<2>().0.iter().map(|c| f(*c)).collect();
         String::from_utf16_lossy(&v)
     };
     match b {
