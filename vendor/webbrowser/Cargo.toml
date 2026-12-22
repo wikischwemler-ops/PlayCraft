@@ -1,0 +1,12 @@
+# Replacement for the webbrowser crate (used by egui-winit for links).
+# Reason: webbrowser links shlwapi via raw-dylib or as an import library that the
+# GNU toolchain lacks without an additional MinGW installation.
+# PlayCraft shows no web links in its UI; the replacement opens http(s) addresses
+# via Windows Explorer.
+[package]
+name = "webbrowser"
+version = "1.0.5"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "PlayCraft replacement for webbrowser::open"
+publish = false

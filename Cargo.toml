@@ -1,0 +1,36 @@
+[workspace]
+resolver = "2"
+members = ["crates/pc-core", "crates/pc-media", "apps/playcraft", "tools/exe-stamp"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png", "ico"] }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+opt-level = 3
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[patch.crates-io]
+# windows-link without raw-dylib, so the GNU toolchain builds without dlltool.
+windows-link = { path = "vendor/windows-link" }
+webbrowser = { path = "vendor/webbrowser" }
+# Sharper text: egui_glow with a smaller coverage boost for glyphs.
+egui_glow = { path = "vendor/egui_glow" }

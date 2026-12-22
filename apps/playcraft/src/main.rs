@@ -1,0 +1,51 @@
+//! PlayCraft - a fast video player for Windows 11.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod icon;
+mod panels;
+mod platform;
+mod stats;
+mod theme;
+#[cfg(feature = "uitest")]
+mod uitest;
+mod updater;
+mod video;
+
+use eframe::egui;
+use std::path::PathBuf;
+
+fn main() -> eframe::Result<()> {
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    // helper call of the installer build
+    if args.first().is_some_and(|a| a == "--write-icon") {
+        if let Some(Err(e)) = args.get(1).map(|p| icon::write_ico(p.as_ref())) {
+            eprintln!("{e:#}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+    let files: Vec<PathBuf> = args
+        .iter()
+        .map(PathBuf::from)
+        .map(|p| std::path::absolute(&p).unwrap_or(p))
+        .collect();
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("PlayCraft")
+            .with_inner_size([1180.0, 760.0])
+            .with_min_inner_size([320.0, 180.0])
+            .with_icon(std::sync::Arc::new(egui::IconData {
+                rgba: icon::rgba(64),
+                width: 64,
+                height: 64,
+            })),
+        centered: true,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "PlayCraft",
+        options,
+        Box::new(move |cc| Ok(Box::new(app::App::new(cc, files)))),
+    )
+}
