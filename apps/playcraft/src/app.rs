@@ -10,7 +10,7 @@ use eframe::egui::{
     self, Align2, Color32, FontId, Key, Pos2, Rect, Sense, Stroke, Ui, Vec2, ViewportCommand,
 };
 use pc_core::config::{keep_folder, remember, Config};
-use pc_core::playlist::{self, file_name, Playlist, Repeat};
+use pc_core::playlist::{self, file_name, Kind, Playlist, Repeat};
 use pc_core::subtitles::{self, Cue};
 use pc_core::time::{clock, clock_ms};
 use pc_core::view::View;
@@ -39,6 +39,8 @@ pub enum Picked {
     Files(Vec<PathBuf>),
     Add(Vec<PathBuf>),
     Folders(Vec<PathBuf>),
+    /// Only put into the list of folders.
+    Keep(Kind, Vec<PathBuf>),
     Subtitle(PathBuf),
 }
 
@@ -177,6 +179,7 @@ impl App {
         if app.cfg.check_updates {
             app.updater.check(&cc.egui_ctx, true);
         }
+        app.sort_old_folders();
         app.open_paths(&cc.egui_ctx, files);
         app
     }
@@ -204,6 +207,77 @@ impl App {
             e.set_volume(if self.cfg.muted { 0.0 } else { self.cfg.volume });
             e.set_equalizer(self.gains());
         }
+    }
+
+    // ---- folders ----
+
+    /// Remembers a folder under music, videos or both, by what is in it.
+    fn remember_folder(&mut self, dir: &Path, files: &[PathBuf]) {
+        for kind in [Kind::Music, Kind::Video] {
+            if files.iter().any(|f| Kind::of(f) == Some(kind)) {
+                keep_folder(self.cfg.folders_mut(kind), dir);
+            }
+        }
+    }
+
+    /// Earlier versions had one list for everything.
+    fn sort_old_folders(&mut self) {
+        for d in std::mem::take(&mut self.cfg.recent_folders).iter().rev() {
+            match playlist::media_in(d) {
+                Ok(v) if !v.is_empty() => self.remember_folder(d, &v),
+                // not reachable now, perhaps on another drive: do not lose it
+                _ => keep_folder(&mut self.cfg.video_folders, d),
+            }
+        }
+    }
+
+    /// Adds folders to one of the lists, without touching what plays.
+    fn add_to_list(&mut self, kind: Kind, dirs: &[PathBuf]) {
+        let what = match kind {
+            Kind::Music => "music",
+            Kind::Video => "videos",
+        };
+        let mut added = 0;
+        for d in dirs.iter().rev() {
+            if files_of(d, kind).is_ok_and(|v| !v.is_empty()) {
+                keep_folder(self.cfg.folders_mut(kind), d);
+                added += 1;
+            }
+        }
+        self.note(match (added, dirs.len()) {
+            (0, 1) => format!("No {what} found in this folder"),
+            (0, _) => format!("No {what} found in these folders"),
+            (1, 1) => "Folder added".into(),
+            (a, n) if a == n => format!("{n} folders added"),
+            (a, n) => format!("{a} of {n} folders added, the others have no {what}"),
+        });
+    }
+
+    /// Plays all files of one kind from these folders, one folder after the other.
+    pub fn play_folders(&mut self, ctx: &egui::Context, kind: Kind, dirs: &[PathBuf]) {
+        let mut files = Vec::new();
+        let mut error = None;
+        for d in dirs {
+            match files_of(d, kind) {
+                Ok(v) => files.extend(v),
+                Err(e) => error = Some(e),
+            }
+        }
+        match error {
+            Some(e) if files.is_empty() => self.note(format!("Cannot read the folder: {e}")),
+            _ => self.play_list(ctx, files),
+        }
+    }
+
+    fn play_list(&mut self, ctx: &egui::Context, files: Vec<PathBuf>) {
+        if files.is_empty() {
+            return self.note("There are no videos or songs in this folder");
+        }
+        self.chosen = false;
+        self.list.set(files, 0);
+        self.auto_next = true;
+        self.list_open = true;
+        self.open_current(ctx, true);
     }
 
     // ---- opening ----
@@ -242,34 +316,24 @@ impl App {
         let (dirs, mut files): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| p.is_dir());
         files.retain(|p| playlist::is_media(p));
         files.sort_by(|a, b| playlist::natural_cmp(&file_name(a), &file_name(b)));
+        let mut below = Vec::new();
         for d in dirs.iter().rev() {
-            if playlist::media_in(d).is_ok_and(|v| !v.is_empty()) {
-                keep_folder(&mut self.cfg.recent_folders, d);
-            }
+            let v = playlist::media_in(d).unwrap_or_default();
+            self.remember_folder(d, &v);
+            below.push(v);
         }
-        for d in &dirs {
-            files.extend(playlist::media_in(d).unwrap_or_default());
-        }
+        files.extend(below.into_iter().rev().flatten());
         if !files.is_empty() {
-            self.chosen = false;
-            self.list.set(files, 0);
-            self.auto_next = true;
-            self.list_open = true;
-            self.open_current(ctx, true);
+            self.play_list(ctx, files);
         }
     }
 
     pub fn open_folder(&mut self, ctx: &egui::Context, dir: &Path) {
         match playlist::media_in(dir) {
-            Ok(v) if !v.is_empty() => {
-                self.chosen = false;
-                keep_folder(&mut self.cfg.recent_folders, dir);
-                self.list.set(v, 0);
-                self.auto_next = true;
-                self.list_open = true;
-                self.open_current(ctx, true);
+            Ok(v) => {
+                self.remember_folder(dir, &v);
+                self.play_list(ctx, v);
             }
-            Ok(_) => self.note("There are no videos or songs in this folder"),
             Err(e) => self.note(format!("Cannot read the folder: {e}")),
         }
     }
@@ -285,8 +349,8 @@ impl App {
     }
 
     /// Puts the files of a folder behind the current playlist.
-    pub fn add_folder(&mut self, ctx: &egui::Context, dir: &Path) {
-        match playlist::media_in(dir) {
+    pub fn add_folder(&mut self, ctx: &egui::Context, kind: Kind, dir: &Path) {
+        match files_of(dir, kind) {
             Ok(v) if !v.is_empty() => {
                 self.note(format!("{} files added", v.len()));
                 self.add_files(ctx, v);
@@ -297,9 +361,12 @@ impl App {
     }
 
     /// The remembered folder the current file comes from. Music can lie deeper.
-    pub fn current_folder(&self) -> Option<&Path> {
+    pub fn current_folder(&self, kind: Kind) -> Option<&Path> {
         let p = self.list.current()?;
-        let dirs = self.cfg.recent_folders.iter().map(PathBuf::as_path);
+        if Kind::of(p) != Some(kind) {
+            return None;
+        }
+        let dirs = self.cfg.folders(kind).iter().map(PathBuf::as_path);
         dirs.filter(|d| p.starts_with(d))
             .max_by_key(|d| d.as_os_str().len())
     }
@@ -419,6 +486,18 @@ impl App {
             d.set_title("Play a folder")
                 .pick_folders()
                 .map(Picked::Folders)
+        });
+    }
+
+    /// Asks for folders to put into the list, several at once.
+    pub fn pick_to_keep(&self, ctx: &egui::Context, kind: Kind) {
+        self.dialog(ctx, move |d| {
+            d.set_title(match kind {
+                Kind::Music => "Add music folders",
+                Kind::Video => "Add video folders",
+            })
+            .pick_folders()
+            .map(|v| Picked::Keep(kind, v))
         });
     }
 
@@ -1222,6 +1301,7 @@ impl App {
                     [one] => self.open_folder(ctx, one),
                     _ => self.open_paths(ctx, v),
                 },
+                Picked::Keep(kind, v) => self.add_to_list(kind, &v),
                 Picked::Subtitle(s) => self.load_subtitle(Some(s)),
                 Picked::Add(v) => self.add_files(ctx, v),
             }
@@ -1428,7 +1508,8 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
         // folders at once, the rest when nothing moves
-        let folders = self.cfg.recent_folders != self.saved.recent_folders;
+        let lists = |c: &Config| (c.music_folders.clone(), c.video_folders.clone());
+        let folders = lists(&self.cfg) != lists(&self.saved);
         let calm = !playing && settled && !ctx.is_using_pointer();
         if folders || (calm && self.cfg != self.saved) {
             self.save();
@@ -1451,6 +1532,16 @@ impl App {
             return;
         };
         s.save_shot(ctx);
+        // stands in for the answer of the folder dialog
+        if let Some((kind, dirs)) = s.keep.take() {
+            let kind = if kind == "music" {
+                Kind::Music
+            } else {
+                Kind::Video
+            };
+            let _ = self.tx.send(Picked::Keep(kind, dirs));
+            ctx.request_repaint();
+        }
         if settled {
             if let Some(label) = s.state.take() {
                 let e = self.engine.as_ref();
@@ -1493,6 +1584,13 @@ impl App {
         }
         self.script = Some(s);
     }
+}
+
+/// The files of one kind in a folder.
+fn files_of(dir: &Path, kind: Kind) -> std::io::Result<Vec<PathBuf>> {
+    let mut v = playlist::media_in(dir)?;
+    v.retain(|p| Kind::of(p) == Some(kind));
+    Ok(v)
 }
 
 /// Turns of the wheel in this update, in notches, and whether Ctrl was held.

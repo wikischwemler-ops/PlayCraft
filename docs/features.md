@@ -15,6 +15,7 @@ Compared with the video part of the reference player, whose functions were taken
 | Play a folder, sorted by name (1, 2, 10), next one opened in advance, unplayable files skipped | Yes |
 | Switch between videos in a list | Yes |
 | Played folders stay in the list, also after a restart, until removed by hand | Yes |
+| Separate lists for music and video folders, several added at once, all played together | Yes, the folder dialog itself was not checked by hand |
 | Speed slider always in view, 0.1x to 4x | Yes |
 | Music player with equalizer and FFT spectrum | Yes, see below |
 

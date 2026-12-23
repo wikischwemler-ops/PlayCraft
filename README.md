@@ -21,7 +21,7 @@ A fast player for videos and music on Windows 11, written in Rust.
 
 - **Picture by picture.** While paused, every notch of the mouse wheel is exactly one picture, forward or back. Over the timeline this works while playing too, and pulling with the wheel button held moves the video just as finely.
 - **Zoom.** Ctrl + wheel zooms in where the mouse is. Drag to move the picture, double-click to reset.
-- **Folders.** Play all files of a folder in order (1, 2, 10), switch with a click, reorder and remove entries. Folders you played stay in the list, also after a restart, until you remove them.
+- **Folders.** Play all files of a folder in order (1, 2, 10), switch with a click, reorder and remove entries. Music and video folders have a list each: add several at once with +, play one or all of them. They stay, also after a restart, until you remove them.
 - **Speed slider** from 0.1x to 4x; voices keep their pitch.
 - **Music** (MP3, M4A, AAC, FLAC, WAV, WMA, OGG, Opus) with title, artist and cover, whole folders with their subfolders, and it goes on while the window is minimised.
 - **Live spectrum (FFT) and equalizer** with ten bands and presets. The spectrum shows the sound after the equalizer, so you see what a slider does.
