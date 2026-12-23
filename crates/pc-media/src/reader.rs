@@ -5,6 +5,7 @@
 
 use anyhow::{bail, Context, Result};
 use pc_core::picture::Planes;
+use std::cell::Cell;
 use std::path::Path;
 use std::sync::{Arc, Mutex, Once};
 use windows::core::{Interface, GUID, HSTRING, PROPVARIANT};
@@ -722,7 +723,17 @@ pub struct AudioReader {
     offset: i64,
     /// One channel that the decoder delivers twice; only one is passed on.
     doubled: bool,
+    /// Only for FLAC files: the undecoded file, to find the true time after a jump.
+    flac: Option<(IMFSourceReader, crate::flac::Info)>,
+    /// True time of the next block, once after a jump.
+    truth: Cell<Option<i64>>,
+    /// Added to the times of the decoder until the next jump.
+    shift: Cell<i64>,
 }
+
+/// Windows starts a FLAC file at the frame after the wanted time: jump that much
+/// earlier (100 ns).
+const EARLIER: i64 = 3_000_000;
 
 /// Whether the file has a video track, readable or not.
 pub fn has_video(path: &Path) -> Result<bool> {
@@ -766,6 +777,44 @@ pub fn audio_tracks(path: &Path) -> Vec<(u32, String)> {
         }
     }
     out
+}
+
+/// A second reader for the bytes of a FLAC file, None for anything else.
+fn undecoded_flac(path: &Path, stream: u32) -> Option<(IMFSourceReader, crate::flac::Info)> {
+    let mut head = [0u8; 4];
+    std::fs::File::open(path)
+        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head))
+        .ok()?;
+    if &head != b"fLaC" {
+        return None;
+    }
+    let r = open_reader(path, None, false).ok()?;
+    // SAFETY: media type calls on the selected stream.
+    unsafe {
+        let t = r.GetNativeMediaType(stream, 0).ok()?;
+        r.SetStreamSelection(stream, true).ok()?;
+        r.SetCurrentMediaType(stream, None, &t).ok()?;
+    }
+    let info = crate::flac::Info::read(&undecoded(&r, stream).ok()??)?;
+    Some((r, info))
+}
+
+/// The next bytes of the file.
+fn undecoded(r: &IMFSourceReader, stream: u32) -> Result<Option<Vec<u8>>> {
+    // SAFETY: the buffer is locked while its bytes are copied.
+    unsafe {
+        let (mut flags, mut sample) = (0u32, None);
+        r.ReadSample(stream, 0, None, Some(&mut flags), None, Some(&mut sample))?;
+        let Some(sample) = sample else {
+            return Ok(None);
+        };
+        let buf = sample.ConvertToContiguousBuffer()?;
+        let (mut p, mut len) = (std::ptr::null_mut(), 0u32);
+        buf.Lock(&mut p, None, Some(&mut len))?;
+        let out = std::slice::from_raw_parts(p, len as usize).to_vec();
+        buf.Unlock()?;
+        Ok(Some(out))
+    }
 }
 
 impl AudioReader {
@@ -821,6 +870,9 @@ impl AudioReader {
             channels,
             offset: 0,
             doubled: false,
+            flac: undecoded_flac(path, stream),
+            truth: Cell::new(None),
+            shift: Cell::new(0),
         };
         let first = r.next()?;
         if let Some((t, _)) = &first {
@@ -846,17 +898,45 @@ impl AudioReader {
                 r.channels = 1;
             }
         }
-        seek(&r.reader, 0)?;
+        r.seek(r.offset)?;
         Ok(r)
     }
 
     pub fn seek(&self, time: i64) -> Result<()> {
-        seek(&self.reader, time - self.offset)
+        self.shift.set(0);
+        self.truth.set(None);
+        let Some((raw, info)) = &self.flac else {
+            return seek(&self.reader, time - self.offset);
+        };
+        let time = (time - EARLIER).max(0);
+        seek(&self.reader, time)?;
+        if time > 0 {
+            seek(raw, time)?;
+            let mut d = Vec::new();
+            // frames are smaller than this
+            while d.len() < 1 << 20 {
+                let Some(more) = undecoded(raw, self.stream)? else {
+                    break;
+                };
+                d.extend(more);
+                if let Some(t) = info.first_frame(&d) {
+                    self.truth.set(Some((t * TICKS).round() as i64));
+                    break;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Next block: start time and samples, None at the end.
     pub fn next(&self) -> Result<Option<(i64, Vec<f32>)>> {
         let mut block = self.next_as_decoded()?;
+        if let Some((t, _)) = &mut block {
+            if let Some(truth) = self.truth.take() {
+                self.shift.set(truth - *t);
+            }
+            *t += self.shift.get();
+        }
         if let Some((_, s)) = block.as_mut().filter(|_| self.doubled) {
             *s = s.iter().step_by(2).copied().collect();
         }

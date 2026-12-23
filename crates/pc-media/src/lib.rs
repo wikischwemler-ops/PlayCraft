@@ -3,6 +3,7 @@
 pub mod analysis;
 mod audio;
 pub mod engine;
+mod flac;
 pub mod front;
 pub mod http;
 pub mod reader;

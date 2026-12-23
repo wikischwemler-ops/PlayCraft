@@ -2,6 +2,7 @@
 
 use pc_core::spectrum::strongest;
 use pc_media::analysis::{scan_sound, Job, Moment, SoundMeter, SoundScan, ROWS};
+use pc_media::reader::AudioReader;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -108,5 +109,24 @@ fn errors_and_stopping() {
     // dropping while it works must not hang or crash
     for _ in 0..5 {
         drop(scan_sound(&data("tone.flac"), None, Arc::new(|| {})));
+    }
+}
+
+#[test]
+fn flac_times_are_true_after_jumps() {
+    // left and right sample together are the number of the sample
+    let r = AudioReader::open_unchanged(&data("numbers.flac"), None).unwrap();
+    for to in [0.0, 2.2, 0.05, 1.0, 3.7, 2.2, 4.8, 0.4, 0.0] {
+        r.seek((to * 1e7) as i64).unwrap();
+        for block in 0..4 {
+            let Some((t, s)) = r.next().unwrap() else {
+                break;
+            };
+            let part = |i: usize| f64::from(s[i] * 32768.0).round();
+            let is = (part(0) + 1000.0 * part(1)) / 44100.0;
+            assert!((t as f64 / 1e7 - is).abs() < 1e-5, "{to}: {t} {is}");
+            // not behind the wanted place: nothing of the sound is missing
+            assert!(block > 0 || is <= to + 1e-9, "{to}: {is}");
+        }
     }
 }
