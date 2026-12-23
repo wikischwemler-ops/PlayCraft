@@ -29,7 +29,7 @@ A fast player for videos and music on Windows 11, written in Rust.
 ![A song with spectrogram and loudness over time](docs/images/analysis-sound.png)
 *Analysis of a song: spectrogram, loudness and peaks of the whole track.*
 
-![Three seconds of the song, zoomed in to single notes](docs/images/analysis-zoom.png)
+![Four seconds of the song, zoomed in to single notes](docs/images/analysis-zoom.png)
 *The wheel zooms in, and the part in view is measured again: single notes appear.*
 
 ## What it does
