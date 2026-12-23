@@ -492,7 +492,12 @@ impl Source {
         if self.kept.is_empty() || from.max(0) < self.start || from > end + 2 * rate {
             // a little earlier: decoders need a start-up after a jump
             let t = (from as f64 / rate as f64 - 0.2).max(0.0);
-            r.seek((t * TICKS) as i64)?;
+            let mut t = (t * TICKS) as i64;
+            if r.duration > 0 {
+                // a place behind the end is an error for some files
+                t = t.min(r.duration);
+            }
+            r.seek(t)?;
             self.kept.clear();
             self.ended = false;
             end = i64::MIN;
