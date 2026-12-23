@@ -161,11 +161,12 @@ impl Music {
     #[cfg(feature = "uitest")]
     pub fn describe(&self) -> String {
         format!(
-            "cover={} bars={:.2}/{:.2} measured=[{}]",
+            "cover={} bars={:.2}/{:.2} measured=[{}] future=[{}]",
             self.picture.as_ref().is_some_and(|p| p.texture.is_some()),
             self.visual.loudest(),
             self.small_bars.iter().fold(0.0f32, |a, b| a.max(*b)),
             self.visual.measured(),
+            self.visual.told(),
         )
     }
 }
@@ -240,11 +241,15 @@ impl App {
     fn look_menu(&mut self, ui: &mut Ui) {
         let mut done = false;
         ui.horizontal_top(|ui| {
-            for (head, measures) in [("Looks", false), ("Measurements in 3D", true)] {
+            let kind = |l: Look| usize::from(l.is_measure()) + 2 * usize::from(l.is_future());
+            for (i, head) in ["Looks", "Measurements in 3D", "Futuristic"]
+                .into_iter()
+                .enumerate()
+            {
                 ui.vertical(|ui| {
                     ui.label(egui::RichText::new(head).color(theme::MUTED));
                     for look in Look::ALL {
-                        if look.is_measure() != measures {
+                        if kind(look) != i {
                             continue;
                         }
                         let now = look == self.cfg.look;
@@ -253,7 +258,7 @@ impl App {
                             done = true;
                         }
                     }
-                    if measures {
+                    if i == 1 {
                         ui.separator();
                         let large = self.cfg.large_cover;
                         if ui

@@ -30,6 +30,8 @@ Compared with the video part of the reference player, whose functions were taken
 | Next song by itself, also while the window is minimised; broken songs are skipped | Yes |
 | Live spectrum: 4096 point FFT of the sound after the equalizer, before the volume | Yes, tested with tones of every band |
 | Eight looks of the music, kept for the next start: light lines, mountains, 3D mountains, LED dots, net around the head, circle of directions, sound stage, bars | Yes |
+| Six futuristic looks: hologram, cockpit rings, plasma field, particle stream, sound tunnel, harmony net | Yes |
+| Name of the chord in the harmony net: major, minor, 7, m7, maj7, dim, sus4 | Yes, tested with chords of known notes, also with bass and drums; not measured with real recordings |
 | Six measurements in 3D: waterfall spectrum, pitch helix, stereo field, phase space, analytic signal, stereo trace | Yes, compared with tones of known pitch, level and side |
 | Reading values with the mouse, zoom, standing still while paused | Yes |
 | Direction of the sound for 30 ranges of pitch, from the levels of both channels and what they have in common; opposite sound counts as coming from behind. In the net, height stands for pitch | Yes, tested with tones of known direction |

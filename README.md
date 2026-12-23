@@ -20,6 +20,9 @@ A fast player for videos and music on Windows 11, written in Rust.
 ![Six measurements in 3D: waterfall spectrum, pitch helix, stereo field, phase space, analytic signal, stereo trace](docs/images/science.png)
 *Six measurements in 3D with axes and units.*
 
+![Six futuristic looks: hologram, cockpit rings, plasma field, particle stream, sound tunnel, harmony net](docs/images/futuristic.png)
+*Six futuristic looks. The harmony net names the chord that sounds.*
+
 ![The equalizer with the spectrum above its sliders](docs/images/equalizer.png)
 *The equalizer: ten bands, each under the part of the sound it changes.*
 
@@ -40,6 +43,7 @@ A fast player for videos and music on Windows 11, written in Rust.
 - **Speed slider** from 0.1x to 4x; voices keep their pitch.
 - **Music** (MP3, M4A, AAC, FLAC, WAV, WMA, OGG, Opus) with title, artist and cover, whole folders with their subfolders, and it goes on while the window is minimised.
 - **Eight moving looks of the music**: light lines, mountains, mountains in 3D, LED dots and bars show the pitches; a net around the head, a circle of directions and a sound stage show where the sound comes from. They fill the window, with a small round cover in the corner. V shows the next one, right click to choose, pull to turn the ones in 3D.
+- **Six futuristic looks**: a hologram that bulges with the pitches, cockpit rings with level, correlation and the spectrum of both sides, a plasma field between left and right, a particle stream, a flight through a tunnel of spectra, and a harmony net that ties notes sounding together and names the chord.
 - **Six measurements of the music in 3D**: waterfall spectrum, pitch helix, stereo field, phase space, analytic signal and stereo trace, with axes in Hz, dB and seconds. The mouse reads values, Ctrl + wheel zooms, and while paused the picture stands still. What each value means: [docs/analysis.md](docs/analysis.md#measurements-in-3d-while-the-music-plays).
 - **Live spectrum (FFT) and equalizer** with ten bands and presets. The spectrum shows the sound after the equalizer, so you see what a slider does.
 - **Analysis** of videos and music with calibrated values, graphs and export as CSV: histogram, waveform, vectorscope, sharpness, change between pictures, real picture rate; frequencies in dBFS, spectrogram, loudness after ITU-R BS.1770 / EBU R 128, true peak, correlation. Graphs over time can be zoomed down to a fifth of a second. See [docs/analysis.md](docs/analysis.md).

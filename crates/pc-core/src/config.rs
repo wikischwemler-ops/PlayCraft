@@ -24,10 +24,16 @@ pub enum Look {
     Phase,
     Analytic,
     Trace,
+    Hologram,
+    Rings,
+    Plasma,
+    Stream,
+    Tunnel,
+    Harmony,
 }
 
 impl Look {
-    pub const ALL: [Look; 14] = [
+    pub const ALL: [Look; 20] = [
         Look::Lines,
         Look::Mountains,
         Look::Terrain,
@@ -42,11 +48,22 @@ impl Look {
         Look::Phase,
         Look::Analytic,
         Look::Trace,
+        Look::Hologram,
+        Look::Rings,
+        Look::Plasma,
+        Look::Stream,
+        Look::Tunnel,
+        Look::Harmony,
     ];
 
     /// Shows measured values with axes and units.
     pub fn is_measure(self) -> bool {
-        self as usize >= Look::Waterfall as usize
+        (Look::Waterfall as usize..=Look::Trace as usize).contains(&(self as usize))
+    }
+
+    /// One of the futuristic looks.
+    pub fn is_future(self) -> bool {
+        self as usize >= Look::Hologram as usize
     }
 
     pub fn next(self) -> Look {
@@ -69,6 +86,12 @@ impl Look {
             Look::Phase => "Phase space",
             Look::Analytic => "Analytic signal",
             Look::Trace => "Stereo trace",
+            Look::Hologram => "Hologram",
+            Look::Rings => "Cockpit rings",
+            Look::Plasma => "Plasma field",
+            Look::Stream => "Particle stream",
+            Look::Tunnel => "Sound tunnel",
+            Look::Harmony => "Harmony net",
         }
     }
 }
