@@ -1,7 +1,7 @@
 //! Songs: titles and covers read in the background, and the view with the cover
 //! and the moving spectrum.
 
-use crate::app::{wheel_turns, App, Mode};
+use crate::app::{wheel_turns, App, Mode, OVERLAY};
 use crate::science;
 use crate::theme::{self, Icon};
 use crate::visual::{Visual, PITCH};
@@ -17,6 +17,8 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use windows::Storage::Streams::RandomAccessStreamReference;
 
 const COVER: u32 = 640;
+/// Across the round cover in the corner.
+const ROUND: f32 = 64.0;
 
 enum Found {
     Tags(PathBuf, Tags),
@@ -225,9 +227,9 @@ impl App {
         }
     }
 
-    /// The moving picture in the whole place, or the cover above it again.
-    pub fn toggle_large(&mut self) {
-        self.cfg.look_large = !self.cfg.look_large;
+    /// A large cover above the moving picture, or a small one in the corner again.
+    pub fn toggle_cover(&mut self) {
+        self.cfg.large_cover = !self.cfg.large_cover;
     }
 
     /// Turned and zoomed looks as at the start.
@@ -253,9 +255,12 @@ impl App {
                     }
                     if measures {
                         ui.separator();
-                        let large = self.cfg.look_large;
-                        if ui.selectable_label(large, "Large (Shift+V)").clicked() {
-                            self.toggle_large();
+                        let large = self.cfg.large_cover;
+                        if ui
+                            .selectable_label(large, "Large cover (Shift+V)")
+                            .clicked()
+                        {
+                            self.toggle_cover();
                             done = true;
                         }
                         if ui.selectable_label(false, "Reset the view (0)").clicked() {
@@ -304,9 +309,14 @@ impl App {
         if mini {
             // the buttons lie over the lower part
             top.max.y -= 84.0;
+        } else if self.mode == Mode::Full {
+            // they come and go, so the picture always leaves them their place
+            top.max.y -= OVERLAY - 14.0;
         }
         let shown = !mini && self.failed.is_none() && area.height() > 260.0;
-        let large = shown && self.cfg.look_large;
+        let large = shown && !self.cfg.large_cover;
+        // the measured values stand beside the title, or below it if there is no room
+        let beside = top.width() >= 640.0;
         if shown {
             let mut r = top;
             if !large {
@@ -318,9 +328,8 @@ impl App {
                 r.min.y = r.max.y - h;
                 top.max.y = r.min.y - 20.0;
             } else {
-                // room for the title and the measured values
-                let values = self.cfg.look.is_measure();
-                r.min.y += if values { 72.0 } else { 24.0 };
+                let below = self.cfg.look.is_measure() && !beside;
+                r.min.y += ROUND + if below { 62.0 } else { 12.0 };
             }
             r.max.y -= 18.0;
             // a click on the moving picture shows the next one
@@ -331,7 +340,7 @@ impl App {
                 egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Next look of the music")
             });
             if large {
-                // it stands in for the cover: plays, pauses, full screen
+                // like a video: plays, pauses, full screen
                 self.click(&ctx, &next);
             } else if next.clicked() {
                 self.next_look();
@@ -371,9 +380,11 @@ impl App {
             }
             let values = self.music.visual.measured();
             if look.is_measure() && !values.is_empty() {
-                let up = if large { 50.0 } else { 0.0 };
-                let at = r.left_top() - Vec2::new(0.0, up);
-                science::paint_text(&p, at, r.width(), look.name(), values);
+                let mut place = r;
+                if large {
+                    place.min.y = top.min.y + if beside { 0.0 } else { ROUND + 8.0 };
+                }
+                science::paint_text(&p, place, large && beside, look.name(), values);
             }
             let scale: &[(f32, &str)] = &[
                 (50.0, "50"),
@@ -397,16 +408,44 @@ impl App {
         }
 
         if large {
-            let what = [title.as_str(), t.artist.as_str(), t.album.as_str()];
-            let what: Vec<&str> = what.into_iter().filter(|s| !s.is_empty()).collect();
-            let mut job = egui::text::LayoutJob::simple(
-                what.join("  \u{b7}  "),
-                FontId::proportional(15.0),
-                theme::TEXT,
-                top.width(),
-            );
-            job.wrap.max_rows = 1;
-            p.galley(top.left_top(), p.layout_job(job), theme::TEXT);
+            let round = Rect::from_min_size(top.min, Vec2::splat(ROUND));
+            match cover {
+                Some(id) => {
+                    // the middle of a cover that is not square
+                    let part = Vec2::splat(shape.x.min(shape.y)) / shape;
+                    let uv = Rect::from_center_size(Pos2::new(0.5, 0.5), part);
+                    p.add(
+                        epaint::RectShape::filled(round, ROUND / 2.0, Color32::WHITE)
+                            .with_texture(id, uv),
+                    );
+                }
+                None => {
+                    p.circle_filled(round.center(), ROUND / 2.0, theme::DEEP);
+                    theme::paint(&p, Icon::Note, round.center(), ROUND * 0.5, theme::ACCENT);
+                }
+            }
+            let values = self.cfg.look.is_measure() && beside;
+            let room = top.width() - ROUND - 14.0 - if values { 330.0 } else { 0.0 };
+            let who = [t.artist.as_str(), t.album.as_str()];
+            let who: Vec<&str> = who.into_iter().filter(|s| !s.is_empty()).collect();
+            let who = who.join("  \u{b7}  ");
+            let mut lines = vec![(title.as_str(), theme::strong(18.0), theme::TEXT)];
+            if !who.is_empty() {
+                lines.push((&who, FontId::proportional(14.0), theme::MUTED));
+            }
+            let lines = lines.into_iter().map(|(s, font, col)| {
+                let mut job = egui::text::LayoutJob::simple(s.into(), font, col, room);
+                job.wrap.max_rows = 1;
+                p.layout_job(job)
+            });
+            let lines: Vec<_> = lines.collect();
+            let high: f32 = lines.iter().map(|g| g.size().y).sum();
+            let mut at = Pos2::new(round.right() + 14.0, round.center().y - high / 2.0);
+            for g in lines {
+                let h = g.size().y;
+                p.galley(at, g, theme::TEXT);
+                at.y += h;
+            }
             return;
         }
 

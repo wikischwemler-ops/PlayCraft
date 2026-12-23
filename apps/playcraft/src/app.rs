@@ -22,6 +22,8 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// Height of the buttons that lie over the picture in full screen.
+pub const OVERLAY: f32 = 88.0;
 /// Slowest and fastest speed of the slider.
 const SPEED: (f64, f64) = (0.1, 4.0);
 /// Speeds the slider sticks to.
@@ -702,7 +704,7 @@ impl App {
                     self.set_mode(ctx, to);
                 }
                 (false, _, Key::A) if playing_view => self.toggle_analysis(ctx),
-                (false, true, Key::V) if playing_view && self.is_song => self.toggle_large(),
+                (false, true, Key::V) if playing_view && self.is_song => self.toggle_cover(),
                 (false, _, Key::V) if playing_view && self.is_song => self.next_look(),
                 (_, _, Key::Num0) if self.is_song => self.reset_look(),
                 (_, _, Key::Num0) => self.view = View::default(),
@@ -1495,7 +1497,7 @@ impl eframe::App for App {
             if idle < HIDE_AFTER || busy {
                 let screen = ctx.screen_rect();
                 egui::Area::new("overlay".into())
-                    .fixed_pos(Pos2::new(screen.left(), screen.bottom() - 88.0))
+                    .fixed_pos(Pos2::new(screen.left(), screen.bottom() - OVERLAY))
                     .show(ctx, |ui| {
                         bar.fill(theme::BAR.gamma_multiply(0.94)).show(ui, |ui| {
                             ui.set_width(screen.width() - 24.0);

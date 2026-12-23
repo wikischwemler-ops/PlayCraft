@@ -184,7 +184,7 @@ impl State {
 }
 
 /// Seconds of heard sound that are kept.
-pub const HISTORY: f32 = 4.0;
+pub const HISTORY: f32 = 4.5;
 
 /// The sound of the last seconds, for the spectrum and the measurements.
 pub(crate) struct Scope {

@@ -1,5 +1,5 @@
-//! Measurements of the music in 3D, with axes and units. They show the sound as it is:
-//! nothing is smoothed or lifted, and while the music is paused they stand still.
+//! Measurements of the music in 3D, with axes and units. They move calmly, so
+//! they can be watched, and stand still while the music is paused.
 //! What each value means is written down in docs/analysis.md.
 
 use crate::theme;
@@ -13,9 +13,10 @@ use pc_core::spectrum::{self, Analyser, Tone};
 use pc_media::engine::Engine;
 use std::collections::VecDeque;
 use std::f32::consts::{PI, TAU};
+use std::rc::Rc;
 
-/// The waterfall: samples between two rows (40 ms), rows, columns and range in Hz.
-const HOP: u64 = 1920;
+/// The waterfall: samples between two rows (64 ms), rows, columns and range in Hz.
+const HOP: u64 = 3072;
 const DEEP: usize = 65;
 const WIDE: usize = 120;
 const HEARING: (f32, f32) = (20.0, 20e3);
@@ -37,6 +38,26 @@ const WAVE: f32 = 0.025;
 const TRACE: f32 = 0.06;
 /// Seconds that count for correlation and level.
 const TOGETHER: f32 = 0.3;
+
+/// The wave is far too fast for the eye. So a piece of it is held for `HOLD` samples of
+/// listening, its picture glides on `SLOW` times slower than the sound, and the next
+/// piece fades in during `FADE` samples.
+const BLOCK: usize = 16384;
+const HOLD: u64 = 120_000;
+const FADE: u64 = 38_400;
+const SLOW: u64 = 125;
+/// Highest sound of these curves in Hz; above it they would only be a tangle.
+const CALM: f32 = 500.0;
+/// Left out at the end of a piece, where the cut disturbs the result.
+const REST: usize = 1024;
+/// One of so many samples is a point of the curves.
+const STEP: usize = 4;
+/// How the levels of notes and summits follow the sound: seconds to rise, dB per
+/// second to fall.
+const RISE: f32 = 0.12;
+const FALL: f32 = 30.0;
+/// Samples between two changes of the numbers beside the name.
+const READ: u64 = 24_000;
 
 /// Looks at a box around the origin: x right, y up, z towards the viewer.
 struct Eye {
@@ -316,17 +337,57 @@ struct Rows {
     rows: VecDeque<Vec<(f32, f32)>>,
 }
 
+/// The next round number for the end of an axis.
+fn round_up(v: f32) -> f32 {
+    const ROUND: [f32; 12] = [
+        0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.4, 0.6, 1.0, 1.4, 2.0,
+    ];
+    ROUND.into_iter().find(|r| *r >= v).unwrap_or(2.0)
+}
+
+/// A piece of the wave that is held on the screen.
+struct Piece {
+    file: u64,
+    end: u64,
+    /// Real and imaginary part, or left and right.
+    s: Vec<[f32; 2]>,
+    /// Delay of the phase space in samples.
+    delay: usize,
+    /// Full height, a round number.
+    scale: f32,
+}
+
+/// A piece with how much of it is seen and the first sample of its window.
+type Seen = (Rc<Piece>, f32, usize);
+
+/// Follows a level calmly for `dt` seconds.
+fn follow(old: f32, new: f32, dt: f32) -> f32 {
+    if new > old {
+        let old = old.max(FLOOR);
+        old + (new - old) * (1.0 - (-dt / RISE).exp())
+    } else {
+        new.max(old - FALL * dt)
+    }
+}
+
 pub struct Science {
     small: Analyser,
     short: Analyser,
     long: Analyser,
     rows: Rows,
-    /// Delay of the phase space in samples.
-    delay: f32,
-    /// Full height of the wave, a round number.
-    scale: f32,
-    /// File and last sample of what is on the screen.
+    /// The piece on the screen and the one that fades away.
+    piece: Option<Rc<Piece>>,
+    before: Option<Rc<Piece>>,
+    /// Calmed levels of the stereo field and of the notes.
+    summits: Vec<Vec<(f32, f32)>>,
+    tones: Vec<Option<Tone>>,
+    look: Look,
+    /// File and last sample of what is on the screen, seconds since the last picture.
     seen: (u64, u64),
+    dt: f32,
+    /// When the numbers were renewed, and whether the mouse points at a value.
+    read: (u64, u64),
+    pointed: bool,
     /// What stands above the picture.
     pub text: String,
 }
@@ -338,9 +399,15 @@ impl Default for Science {
             short: Analyser::new(SHORT),
             long: Analyser::new(LONG),
             rows: Rows::default(),
-            delay: 0.0,
-            scale: 0.0,
+            piece: None,
+            before: None,
+            summits: Vec::new(),
+            tones: Vec::new(),
+            look: Look::default(),
             seen: (0, 0),
+            dt: 0.0,
+            read: (0, 0),
+            pointed: false,
             text: String::new(),
         }
     }
@@ -363,7 +430,23 @@ impl Science {
         let wide = (r.width() / r.height() * 0.5).clamp(1.0, 2.0);
         let eye =
             |half: [f32; 3], yaw: f32, pitch: f32| Eye::new(r, half, yaw - turn.x, pitch + turn.y);
-        self.text = match look {
+        let fresh = self.look != look;
+        if fresh {
+            self.look = look;
+            (self.piece, self.before) = (None, None);
+            self.summits.clear();
+            self.tones.clear();
+        }
+        let (file, end, _) = e.history(0);
+        // the first picture shows the levels at once
+        self.dt = if fresh || file != self.seen.0 || end < self.seen.1 {
+            10.0
+        } else {
+            (end - self.seen.1) as f32 / RATE
+        };
+        self.seen = (file, end);
+        let pointed = std::mem::take(&mut self.pointed);
+        let text = match look {
             Look::Waterfall => {
                 self.waterfall(p, eye([wide, 0.42, 1.0], 0.3, 0.5), colours, e, mouse)
             }
@@ -373,31 +456,75 @@ impl Science {
             Look::Analytic => self.wave(p, eye([wide, 0.8, 0.8], 0.4, 0.35), e, mouse),
             _ => self.trace(p, eye([0.8, 0.8, wide], 0.95, 0.35), e, mouse),
         };
-    }
-
-    /// The newest `n` mixed samples and the round height of the scale for them.
-    fn mixed(&mut self, e: &Engine, n: usize) -> Vec<f32> {
-        let (_, _, s) = self.heard(e, n);
-        s.iter().map(|[l, r]| (l + r) / 2.0).collect()
-    }
-
-    fn heard(&mut self, e: &Engine, n: usize) -> (u64, u64, Vec<[f32; 2]>) {
-        let h = e.history(n);
-        self.seen = (h.0, h.1);
-        h
-    }
-
-    /// Takes a new scale as soon as the wave needs it, a smaller one only when the
-    /// wave has become much smaller, so the picture stays calm.
-    fn fit(&mut self, highest: f32) -> f32 {
-        const ROUND: [f32; 12] = [
-            0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.4, 0.6, 1.0, 1.4, 2.0,
-        ];
-        let want = |v: f32| ROUND.into_iter().find(|r| *r >= v).unwrap_or(2.0);
-        if highest > self.scale || want(highest * 1.4) < self.scale {
-            self.scale = want(highest);
+        // numbers that change with every picture cannot be read
+        let old = file != self.read.0 || end < self.read.1 || end - self.read.1 >= READ;
+        if fresh || old || pointed || self.pointed || self.text.is_empty() {
+            self.text = text;
+            self.read = (file, end);
         }
-        self.scale
+    }
+
+    /// The pieces to draw, the one that fades away first. `n` samples are in view.
+    fn pieces(&mut self, e: &Engine, n: usize) -> Vec<Seen> {
+        const MOST: usize = 800;
+        const GLIDE: usize = ((HOLD + FADE) / SLOW) as usize;
+        let (file, end) = self.seen;
+        let next = self
+            .piece
+            .as_ref()
+            .is_none_or(|p| p.file != file || end < p.end || end - p.end >= HOLD);
+        if next {
+            let (file, end, s) = e.history(BLOCK);
+            if s.len() == BLOCK {
+                let of = |f: fn(&[f32; 2]) -> f32| {
+                    signal::analytic(&s.iter().map(f).collect::<Vec<_>>(), CALM)
+                };
+                let (s, both) = if self.look == Look::Trace {
+                    let (l, r) = (of(|v| v[0]), of(|v| v[1]));
+                    (l.iter().zip(&r).map(|(l, r)| [l[0], r[0]]).collect(), false)
+                } else {
+                    (of(|v| (v[0] + v[1]) / 2.0), true)
+                };
+                let from = BLOCK - REST - GLIDE - n - 2 * MOST;
+                let used = &s[from..BLOCK - REST];
+                let mixed: Vec<f32> = used.iter().map(|v| v[0]).collect();
+                let delay = signal::delay(&mixed, MOST).unwrap_or(1.0).round() as usize;
+                let far = |v: &[f32; 2]| {
+                    if self.look == Look::Phase {
+                        v[0].abs()
+                    } else if both {
+                        v[0].hypot(v[1])
+                    } else {
+                        v[0].abs().max(v[1].abs())
+                    }
+                };
+                let highest = used.iter().map(far).fold(0.0, f32::max);
+                let new = Piece {
+                    file,
+                    end,
+                    s,
+                    delay: delay.clamp(1, MOST),
+                    scale: round_up(highest),
+                };
+                self.before = self.piece.replace(Rc::new(new));
+            }
+        }
+        let Some(now) = &self.piece else {
+            return Vec::new();
+        };
+        let age = |p: &Piece| end.saturating_sub(p.end).min(HOLD + FADE);
+        let from = |p: &Piece| BLOCK - REST - GLIDE - n + (age(p) / SLOW) as usize;
+        let mut seen = 1.0;
+        let mut all = Vec::new();
+        if let Some(old) = &self.before {
+            let t = (age(now) as f32 / FADE as f32).min(1.0);
+            seen = t * t * (3.0 - 2.0 * t);
+            if seen < 1.0 {
+                all.push((old.clone(), 1.0 - seen, from(old)));
+            }
+        }
+        all.push((now.clone(), seen, from(now)));
+        all
     }
 
     fn waterfall(
@@ -408,10 +535,7 @@ impl Science {
         e: &Engine,
         mouse: Option<Pos2>,
     ) -> String {
-        let (file, end) = {
-            let h = e.history(0);
-            (h.0, h.1)
-        };
+        let (file, end) = self.seen;
         let newest = end / HOP;
         let old = &mut self.rows;
         if old.file != file || newest < old.newest {
@@ -425,7 +549,7 @@ impl Science {
         old.newest = newest;
         if missing > 0 {
             let need = spectrum::SIZE + (missing * HOP) as usize;
-            let (_, end, s) = self.heard(e, need);
+            let (_, end, s) = e.history(need);
             for i in (0..missing).rev() {
                 // each row ends at a whole multiple of the hop
                 let cut = (end - (newest - i) * HOP) as usize;
@@ -458,6 +582,8 @@ impl Science {
             (back(0.0), "0"),
             (back(1.0), "\u{2212}1"),
             (back(2.0), "\u{2212}2"),
+            (back(3.0), "\u{2212}3"),
+            (back(4.0), "\u{2212}4"),
         ];
         let db = [-80.0, -60.0, -40.0, -20.0, 0.0].map(|d| high(d) * 2.0 - 1.0);
         let db = [
@@ -501,6 +627,7 @@ impl Science {
         let (db, f) = rows[i][j];
         if under {
             mark(p, net[i][j].0);
+            self.pointed = true;
             let ago = (i as f32 + lead) * HOP as f32 / RATE;
             let (note, _) = spectrum::note(f.max(1.0));
             format!("{} ({note})   {}   \u{2212}{ago:.2} s", hertz(f), level(db))
@@ -517,8 +644,16 @@ impl Science {
         e: &Engine,
         mouse: Option<Pos2>,
     ) -> String {
-        let (_, _, s) = self.heard(e, spectrum::SIZE);
-        let f = spectrum::field(&self.small.both(&s), ROWS, SIDES, FIELD.0, FIELD.1);
+        let (_, _, s) = e.history(spectrum::SIZE);
+        let new = spectrum::field(&self.small.both(&s), ROWS, SIDES, FIELD.0, FIELD.1);
+        self.summits.resize(ROWS, vec![(-120.0, 0.0); SIDES]);
+        let dt = self.dt;
+        for (old, new) in self.summits.iter_mut().flatten().zip(new.iter().flatten()) {
+            // a summit that sinks keeps its frequency
+            let hz = if new.0 > FLOOR { new.1 } else { old.1 };
+            *old = (follow(old.0, new.0, dt), hz);
+        }
+        let f = &self.summits;
         let [x, y, z] = eye.half;
         // low notes in front
         let place = |hz: f32| 1.0 - 2.0 * (hz / FIELD.0).ln() / (FIELD.1 / FIELD.0).ln();
@@ -581,6 +716,7 @@ impl Science {
         };
         if under.is_some() {
             mark(p, net[i][j].0);
+            self.pointed = true;
         }
         let (db, hz) = f[i][j];
         let side = (j as f32 / (SIDES - 1) as f32 * 2.0 - 1.0) * 100.0;
@@ -598,7 +734,7 @@ impl Science {
             "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
         ];
         const BOTTOM: f32 = -60.0;
-        let (_, _, s) = self.heard(e, LONG);
+        let (_, _, s) = e.history(LONG);
         let mean = |a: &Analyser| -> Vec<f32> {
             let power = a.both(&s);
             power.iter().map(|[l, r]| (l + r) / 2.0).collect()
@@ -611,6 +747,17 @@ impl Science {
             FIRST + low as i32,
             NOTES - low,
         ));
+        self.tones.resize(NOTES, None);
+        let dt = self.dt;
+        for (old, new) in self.tones.iter_mut().zip(tones) {
+            let from = old.map_or(FLOOR, |t| t.db);
+            let db = follow(from, new.map_or(-120.0, |t| t.db), dt);
+            *old = new
+                .or(*old)
+                .map(|t| Tone { db, ..t })
+                .filter(|_| db > FLOOR);
+        }
+        let tones = &self.tones;
 
         let [x, y, _] = eye.half;
         let place = |note: f32, far: f32| {
@@ -678,6 +825,7 @@ impl Science {
         };
         if let Some(n) = nearest(points.iter().map(|k| (k.1, k.2)), mouse) {
             mark(p, points[n].1);
+            self.pointed = true;
             return tell(points[n].0);
         }
         let mut loud: Vec<usize> = (0..NOTES)
@@ -692,79 +840,53 @@ impl Science {
     }
 
     fn phase(&mut self, p: &egui::Painter, eye: Eye, e: &Engine, mouse: Option<Pos2>) -> String {
-        const MOST: usize = 800;
-        let before = self.seen;
-        let s = self.mixed(e, 4096);
-        if s.len() < 4096 {
-            return String::new();
-        }
-        if let Some(d) = signal::delay(&s, MOST) {
-            let new = self.delay == 0.0 || self.seen.0 != before.0;
-            if new {
-                self.delay = d;
-            } else if self.seen != before {
-                // follows the music calmly
-                self.delay += (d - self.delay) * 0.1;
-            }
-        }
-        let d = (self.delay.round() as usize).clamp(1, MOST);
         let n = (PHASE * RATE) as usize;
-        let from = s.len() - n;
-        let highest = s[from - 2 * d..].iter().fold(0.0f32, |m, v| m.max(v.abs()));
-        let scale = self.fit(highest);
-        let (up, flat) = (Marks::new(scale), Marks::new(scale / 2.0));
+        let all = self.pieces(e, n);
+        let Some((now, _, from)) = all.last() else {
+            return String::new();
+        };
+        let (up, flat) = (Marks::new(now.scale), Marks::new(now.scale / 2.0));
         let (up, flat) = (up.at(1.0), flat.at(0.5));
         let names = ["x(t)", "x(t \u{2212} \u{3c4})", "x(t \u{2212} 2\u{3c4})"];
         eye.axes(p, [&flat, &up, &flat], names);
-        let k = 1.0 / scale;
-        let at = |i: usize| [s[i], s[i - d], s[i - 2 * d]];
-        let points: Vec<(Pos2, f32)> = (from..s.len())
-            .map(|i| eye.see(at(i).map(|v| v * k)))
-            .collect();
-        curve(
-            p,
-            points.iter().enumerate().map(|(i, (q, near))| {
-                let new = i as f32 / n as f32;
-                let c = theme::ACCENT.lerp_to_gamma(LIGHT, new * new);
-                (
-                    *q,
-                    c.gamma_multiply((0.2 + 0.6 * new) * (1.0 + 0.25 * near).min(1.2)),
-                )
-            }),
-        );
-        let tau = d as f32 / RATE * 1e3;
+        let at = |a: &Piece, i: usize| [a.s[i][0], a.s[i - a.delay][0], a.s[i - 2 * a.delay][0]];
+        let mut points = Vec::new();
+        for (a, seen, from) in &all {
+            points = (0..=n / STEP)
+                .map(|i| eye.see(at(a, from + i * STEP).map(|v| v / a.scale)))
+                .collect();
+            let last = points.len() as f32;
+            let line = points
+                .iter()
+                .enumerate()
+                .map(|(i, (q, near)): (_, &(Pos2, f32))| {
+                    let new = i as f32 / last;
+                    let c = theme::ACCENT.lerp_to_gamma(LIGHT, new * new);
+                    let near = (1.0 + 0.25 * near).min(1.2);
+                    (
+                        *q,
+                        c.gamma_multiply(ends(new) * (0.35 + 0.5 * new) * near * seen),
+                    )
+                });
+            curve(p, line);
+        }
+        let tau = now.delay as f32 / RATE * 1e3;
         if let Some(i) = nearest(points.iter().copied(), mouse) {
             mark(p, points[i].0);
-            let [a, b, c] = at(from + i).map(|v| signed(v, 3));
-            let ago = (n - i) as f32 / RATE * 1e3;
-            return format!("\u{2212}{ago:.1} ms   {a}   {b}   {c}   \u{3c4} = {tau:.2} ms");
+            self.pointed = true;
+            let [a, b, c] = at(now, from + i * STEP).map(|v| signed(v, 3));
+            return format!("{a}   {b}   {c}   \u{3c4} = {tau:.2} ms");
         }
-        format!(
-            "\u{3c4} = {tau:.2} ms   {:.0} ms   full scale = 1",
-            PHASE * 1e3
-        )
+        format!("\u{3c4} = {tau:.2} ms   up to {CALM} Hz   {SLOW}x slower   full scale = 1")
     }
 
     fn wave(&mut self, p: &egui::Painter, eye: Eye, e: &Engine, mouse: Option<Pos2>) -> String {
-        const BLOCK: usize = 8192;
-        // left out at the end, where the cut disturbs the result
-        const REST: usize = 1024;
-        let s = self.mixed(e, BLOCK);
-        if s.len() < BLOCK {
-            return String::new();
-        }
-        let a = signal::analytic(&s);
         let n = (WAVE * RATE) as usize;
-        // starts where the wave rises through zero, so it stands still like on a scope
-        let latest = BLOCK - REST - n;
-        let from = (latest - 2400..latest)
-            .rev()
-            .find(|i| a[*i][0] <= 0.0 && a[*i + 1][0] > 0.0)
-            .unwrap_or(latest);
-        let a = &a[from..=from + n];
-        let size = |v: &[f32; 2]| v[0].hypot(v[1]);
-        let scale = self.fit(a.iter().map(size).fold(0.0, f32::max));
-        let k = 0.8 / scale;
+        let all = self.pieces(e, n);
+        let Some((now, _, from)) = all.last() else {
+            return String::new();
+        };
+        let size = |v: [f32; 2]| v[0].hypot(v[1]);
         let [x, _, z] = eye.half;
         let texts = ["0", "5", "10", "15", "20", "25"];
         let time: Vec<(f32, &str)> = texts
@@ -772,102 +894,107 @@ impl Science {
             .enumerate()
             .map(|(i, t)| (i as f32 * 0.4 - 1.0, *t))
             .collect();
-        let (up, flat) = (Marks::new(scale), Marks::new(scale / 2.0));
+        let (up, flat) = (Marks::new(now.scale), Marks::new(now.scale / 2.0));
         let (up, flat) = (up.at(1.0), flat.at(0.5));
         eye.axes(p, [&time, &up, &flat], ["ms", "real", "imaginary"]);
-        let along = |i: usize| (i as f32 / n as f32 * 2.0 - 1.0) * x;
+        let along = |i: usize| ((i * STEP) as f32 / n as f32 * 2.0 - 1.0) * x;
         let (_, nz) = eye.near();
-        let shade = |i: usize, up: f32, deep: f32, c: Color32| (eye.at([along(i), up, deep]), c);
-        // the wave itself as a shadow on the wall behind
-        let grey = theme::MUTED.gamma_multiply(0.55);
-        curve(p, (0..=n).map(|i| shade(i, a[i][0] * k, -nz, grey)));
         p.line_segment(
             [eye.at([-x, 0.0, 0.0]), eye.at([x, 0.0, 0.0])],
             Stroke::new(1.0_f32, theme::MUTED.gamma_multiply(0.6)),
         );
-        let points: Vec<(Pos2, f32)> = (0..=n)
-            .map(|i| eye.see([along(i), a[i][0] * k, a[i][1] * k]))
-            .collect();
-        curve(
-            p,
-            points.iter().enumerate().map(|(i, (q, near))| {
-                let v = size(&a[i]) / scale;
+        let mut points: Vec<(Pos2, f32)> = Vec::new();
+        for (a, seen, from) in &all {
+            let k = 0.8 / a.scale;
+            let at = |i: usize| a.s[from + i * STEP];
+            let faint = |i: usize| seen * ends((i * STEP) as f32 / n as f32);
+            let shade = |i: usize, up: f32, deep: f32, c: Color32| {
+                (eye.at([along(i), up, deep]), c.gamma_multiply(faint(i)))
+            };
+            // the wave itself as a shadow on the wall behind
+            let grey = theme::MUTED.gamma_multiply(0.55);
+            curve(p, (0..=n / STEP).map(|i| shade(i, at(i)[0] * k, -nz, grey)));
+            points = (0..=n / STEP)
+                .map(|i| eye.see([along(i), at(i)[0] * k, at(i)[1] * k]))
+                .collect();
+            let line = points.iter().enumerate().map(|(i, (q, near))| {
+                let v = size(at(i)) / a.scale;
                 let c = theme::ACCENT.lerp_to_gamma(LIGHT, v * v);
-                (
-                    *q,
-                    c.gamma_multiply((0.65 + 0.35 * near / z).clamp(0.3, 1.0)),
-                )
-            }),
-        );
-        let warm = Color32::from_rgb(245, 178, 76);
-        for sign in [1.0, -1.0] {
-            let c = warm.gamma_multiply(0.85);
-            curve(p, (0..=n).map(|i| shade(i, sign * size(&a[i]) * k, 0.0, c)));
+                let near = (0.65 + 0.35 * near / z).clamp(0.3, 1.0);
+                (*q, c.gamma_multiply(near * faint(i)))
+            });
+            curve(p, line);
+            let warm = Color32::from_rgb(245, 178, 76).gamma_multiply(0.85);
+            for sign in [1.0, -1.0] {
+                let edge = |i: usize| shade(i, sign * size(at(i)) * k, 0.0, warm);
+                curve(p, (0..=n / STEP).map(edge));
+            }
         }
         let db = |v: f32| 20.0 * v.max(1e-6).log10();
         if let Some(i) = nearest(points.iter().copied(), mouse) {
             mark(p, points[i].0);
-            let j = i.clamp(1, n - 1);
+            self.pointed = true;
+            let j = from + i * STEP;
             let angle = |v: [f32; 2]| v[1].atan2(v[0]);
-            let step = (angle(a[j + 1]) - angle(a[j - 1]) + PI).rem_euclid(TAU) - PI;
+            let step = (angle(now.s[j + 1]) - angle(now.s[j - 1]) + PI).rem_euclid(TAU) - PI;
             return format!(
                 "{:.2} ms   real {}   imaginary {}   envelope {}   {} now",
-                i as f32 / RATE * 1e3,
-                signed(a[i][0], 3),
-                signed(a[i][1], 3),
-                level(db(size(&a[i]))),
+                (i * STEP) as f32 / RATE * 1e3,
+                signed(now.s[j][0], 3),
+                signed(now.s[j][1], 3),
+                level(db(size(now.s[j]))),
                 hertz((step / 2.0 / TAU * RATE).max(0.0)),
             );
         }
-        let top = a.iter().map(size).fold(0.0, f32::max);
-        format!("Highest envelope {}   full scale = 1", level(db(top)))
+        let top = now.s[*from..=from + n].iter().map(|v| size(*v));
+        format!(
+            "Highest envelope {}   up to {CALM} Hz   {SLOW}x slower",
+            level(db(top.fold(0.0, f32::max)))
+        )
     }
 
     fn trace(&mut self, p: &egui::Painter, eye: Eye, e: &Engine, mouse: Option<Pos2>) -> String {
-        let (_, _, s) = self.heard(e, (TOGETHER * RATE) as usize);
         let n = (TRACE * RATE) as usize;
-        if s.len() < n {
+        let all = self.pieces(e, n);
+        let Some((now, _, from)) = all.last() else {
             return String::new();
-        }
-        let part = &s[s.len() - n..];
-        let highest = part.iter().flatten().fold(0.0f32, |m, v| m.max(v.abs()));
-        let scale = self.fit(highest);
+        };
         let [x, y, z] = eye.half;
         // left and right on the diagonals like on a vector scope: equal sound of both
         // channels goes up and down, opposite sound sideways
-        let place = |[l, r]: [f32; 2], deep: f32| {
-            let k = 0.5 / scale;
-            [(r - l) * k * x, (l + r) * k * y, deep]
-        };
+        let place = |[l, r]: [f32; 2], deep: f32| [(r - l) * 0.5 * x, (l + r) * 0.5 * y, deep];
         let time = [
-            (1.0, "0"),
-            (1.0 / 3.0, "\u{2212}20"),
-            (-1.0 / 3.0, "\u{2212}40"),
-            (-1.0, "\u{2212}60"),
+            (1.0, "60"),
+            (1.0 / 3.0, "40"),
+            (-1.0 / 3.0, "20"),
+            (-1.0, "0"),
         ];
         eye.axes(p, [&[(0.0, "")], &[(0.0, "")], &time], ["", "", "ms"]);
         let thin = Stroke::new(1.0_f32, theme::MUTED.gamma_multiply(0.6));
         let mut names = Vec::new();
         for deep in [-z, z] {
-            for (v, name) in [([scale, 0.0], "L"), ([0.0, scale], "R")] {
-                let ends = [place(v, deep), place(v.map(|a| -a), deep)];
+            for (v, name) in [([1.0, 0.0], "L"), ([0.0, 1.0], "R")] {
+                let ends = [place(v, deep), place(v.map(|a: f32| -a), deep)];
                 p.line_segment(ends.map(|q| eye.at(q)), thin);
                 names.push((ends[0], name));
             }
         }
-        let points: Vec<(Pos2, f32)> = part
-            .iter()
-            .enumerate()
-            .map(|(i, v)| eye.see(place(*v, (i as f32 / (n - 1) as f32 * 2.0 - 1.0) * z)))
-            .collect();
-        curve(
-            p,
-            points.iter().enumerate().map(|(i, (q, _))| {
-                let new = i as f32 / n as f32;
+        let mut points: Vec<(Pos2, f32)> = Vec::new();
+        for (a, seen, from) in &all {
+            points = (0..=n / STEP)
+                .map(|i| {
+                    let deep = ((i * STEP) as f32 / n as f32 * 2.0 - 1.0) * z;
+                    eye.see(place(a.s[from + i * STEP].map(|v| v / a.scale), deep))
+                })
+                .collect();
+            let last = points.len() as f32;
+            let line = points.iter().enumerate().map(|(i, (q, _))| {
+                let new = i as f32 / last;
                 let c = theme::ACCENT.lerp_to_gamma(LIGHT, new * new);
-                (*q, c.gamma_multiply(0.35 + 0.6 * new))
-            }),
-        );
+                (*q, c.gamma_multiply(ends(new) * (0.45 + 0.5 * new) * seen))
+            });
+            curve(p, line);
+        }
         for (at, name) in names {
             let q = eye.at(at) - Vec2::new(0.0, 9.0);
             p.text(
@@ -878,36 +1005,49 @@ impl Science {
                 theme::TEXT,
             );
         }
+        let scale = now.scale;
         if let Some(i) = nearest(points.iter().copied(), mouse) {
             mark(p, points[i].0);
-            let ago = (n - 1 - i) as f32 / RATE * 1e3;
-            let [l, r] = part[i].map(|v| signed(v, 3));
-            return format!("\u{2212}{ago:.1} ms   L {l}   R {r}   edge = {scale}");
+            self.pointed = true;
+            let at = (i * STEP) as f32 / RATE * 1e3;
+            let [l, r] = now.s[from + i * STEP].map(|v| signed(v, 3));
+            return format!("{at:.1} ms   L {l}   R {r}   edge = {scale}");
         }
+        let (_, _, s) = e.history((TOGETHER * RATE) as usize);
         let c = signal::correlation(&s).map_or("\u{2013}".into(), |c| signed(c, 2));
         let [l, r] = signal::rms_db(&s).map(level);
         format!("Correlation {c}   L {l}   R {r}   edge = {scale}")
     }
 }
 
+/// Curves begin and end softly, so nothing jumps where they glide in and out.
+fn ends(along: f32) -> f32 {
+    (along.min(1.0 - along) * 12.0 + 0.1).clamp(0.0, 1.0)
+}
+
 fn mark(p: &egui::Painter, q: Pos2) {
     p.circle_stroke(q, 6.0, Stroke::new(1.5_f32, LIGHT));
 }
 
-/// The measured values in the corner above the picture, on a dark ground.
-pub fn paint_text(p: &egui::Painter, at: Pos2, wide: f32, name: &str, text: &str) {
+/// The measured values on a dark ground, in the upper left or right corner of `r`.
+pub fn paint_text(p: &egui::Painter, r: Rect, right: bool, name: &str, text: &str) {
     let title = p.layout_no_wrap(name.into(), theme::strong(13.0), theme::TEXT);
     let g = p.layout(
         text.into(),
         FontId::proportional(13.0),
         theme::TEXT,
-        (wide - 16.0).max(80.0),
+        (r.width() - 16.0).max(80.0),
     );
     let size = Vec2::new(
         g.size().x.max(title.size().x),
         g.size().y + title.size().y + 2.0,
     );
-    let at = at + Vec2::new(8.0, 6.0);
+    let x = if right {
+        r.right() - size.x - 8.0
+    } else {
+        r.left() + 8.0
+    };
+    let at = Pos2::new(x, r.top() + 6.0);
     let ground = Rect::from_min_size(at, size).expand2(Vec2::new(8.0, 5.0));
     p.add(Shape::rect_filled(
         ground,

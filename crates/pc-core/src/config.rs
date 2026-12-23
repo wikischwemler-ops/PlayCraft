@@ -89,8 +89,9 @@ pub struct Config {
     pub check_updates: bool,
     /// The moving picture under a song.
     pub look: Look,
-    /// It fills the whole place instead of the lower part.
-    pub look_large: bool,
+    /// A large cover with the moving picture below it, instead of a small one in
+    /// the corner and the moving picture in the whole place.
+    pub large_cover: bool,
     /// Of the spectrogram.
     pub colours: Colours,
     pub recent_files: Vec<PathBuf>,
@@ -117,7 +118,7 @@ impl Default for Config {
             wheel_reversed: false,
             check_updates: true,
             look: Look::default(),
-            look_large: false,
+            large_cover: false,
             colours: Colours::default(),
             recent_files: Vec::new(),
             music_folders: Vec::new(),

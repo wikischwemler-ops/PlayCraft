@@ -1,21 +1,31 @@
 //! Measurements of the wave itself: phase, envelope and how two channels belong
 //! together.
 
+use crate::sound::RATE;
 use crate::spectrum::fft;
+use std::f32::consts::PI;
 
 /// The signal and, as second part, the same turned by a quarter of a period. Both
 /// together have the length of the envelope. The length must be a power of two; the
-/// first and last few hundred values suffer from the cut ends.
-pub fn analytic(samples: &[f32]) -> Vec<[f32; 2]> {
+/// first and last few hundred values suffer from the cut ends. Only sound up to
+/// `highest` Hz counts, half an octave above it there is nothing left.
+pub fn analytic(samples: &[f32], highest: f32) -> Vec<[f32; 2]> {
     let n = samples.len();
     let mut re = samples.to_vec();
     let mut im = vec![0.0; n];
     fft(&mut re, &mut im);
     for k in 1..n / 2 {
-        re[k] *= 2.0;
-        im[k] *= 2.0;
+        let hz = k as f32 * RATE / n as f32;
+        let over = ((hz / highest - 1.0) / 0.5).clamp(0.0, 1.0);
+        let keep = 1.0 + (PI * over).cos();
+        re[k] *= keep;
+        im[k] *= keep;
         re[n - k] = 0.0;
         im[n - k] = 0.0;
+    }
+    if highest < RATE / 2.0 {
+        re[n / 2] = 0.0;
+        im[n / 2] = 0.0;
     }
     // backwards with the same transform
     im.iter_mut().for_each(|v| *v = -*v);
@@ -72,7 +82,6 @@ pub fn rms_db(samples: &[[f32; 2]]) -> [f32; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sound::RATE;
     use std::f32::consts::TAU;
 
     fn tone(hz: f32, loud: f32, n: usize) -> Vec<f32> {
@@ -84,7 +93,7 @@ mod tests {
     #[test]
     fn a_tone_has_a_level_envelope() {
         let s = tone(437.0, 0.3, 8192);
-        let a = analytic(&s);
+        let a = analytic(&s, RATE);
         for i in 1024..7168 {
             assert!((a[i][0] - s[i]).abs() < 1e-3);
             assert!(
@@ -95,6 +104,18 @@ mod tests {
             // a quarter of a period behind the sine
             let want = -0.3 * (TAU * 437.0 * i as f32 / RATE).cos();
             assert!((a[i][1] - want).abs() < 0.006, "{i}");
+        }
+    }
+
+    #[test]
+    fn high_sound_is_left_out() {
+        let low = tone(200.0, 0.3, 8192);
+        let high = tone(3000.0, 0.3, 8192);
+        let both: Vec<f32> = low.iter().zip(&high).map(|(a, b)| a + b).collect();
+        let a = analytic(&both, 500.0);
+        for i in 1024..7168 {
+            assert!((a[i][0] - low[i]).abs() < 0.003, "{i}");
+            assert!((a[i][0].hypot(a[i][1]) - 0.3).abs() < 0.006, "{i}");
         }
     }
 
