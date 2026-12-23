@@ -24,10 +24,16 @@ pub enum Look {
     Phase,
     Analytic,
     Trace,
+    Hologram,
+    Rings,
+    Plasma,
+    Stream,
+    Tunnel,
+    Harmony,
 }
 
 impl Look {
-    pub const ALL: [Look; 14] = [
+    pub const ALL: [Look; 20] = [
         Look::Lines,
         Look::Mountains,
         Look::Terrain,
@@ -42,15 +48,22 @@ impl Look {
         Look::Phase,
         Look::Analytic,
         Look::Trace,
+        Look::Hologram,
+        Look::Rings,
+        Look::Plasma,
+        Look::Stream,
+        Look::Tunnel,
+        Look::Harmony,
     ];
 
     /// Shows measured values with axes and units.
     pub fn is_measure(self) -> bool {
-        self as usize >= Look::Waterfall as usize
+        (Look::Waterfall as usize..=Look::Trace as usize).contains(&(self as usize))
     }
 
-    pub fn next(self) -> Look {
-        Look::ALL[(self as usize + 1) % Look::ALL.len()]
+    /// One of the futuristic looks.
+    pub fn is_future(self) -> bool {
+        self as usize >= Look::Hologram as usize
     }
 
     pub fn name(self) -> &'static str {
@@ -69,6 +82,12 @@ impl Look {
             Look::Phase => "Phase space",
             Look::Analytic => "Analytic signal",
             Look::Trace => "Stereo trace",
+            Look::Hologram => "Hologram",
+            Look::Rings => "Cockpit rings",
+            Look::Plasma => "Plasma field",
+            Look::Stream => "Particle stream",
+            Look::Tunnel => "Sound tunnel",
+            Look::Harmony => "Harmony net",
         }
     }
 }
@@ -212,13 +231,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_look_has_its_turn() {
-        let mut look = Look::default();
-        for want in Look::ALL {
-            assert_eq!(look, want);
-            look = look.next();
+    fn every_look_has_its_place_and_name() {
+        for (i, look) in Look::ALL.into_iter().enumerate() {
+            assert_eq!(look as usize, i);
+            let same = Look::ALL.iter().filter(|l| l.name() == look.name());
+            assert_eq!(same.count(), 1);
         }
-        assert_eq!(look, Look::default());
     }
 
     #[test]

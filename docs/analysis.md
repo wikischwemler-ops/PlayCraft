@@ -80,3 +80,12 @@ They move calmly, so they can be watched, and this is what is done for it:
 | Stereo trace | 60 ms of left against right like on a vector scope: equal sound up and down, opposite sound sideways. Correlation and level (RMS, a sine at full scale is 0 dB) are those of the whole sound of the last 0.3 s, not only up to 500 Hz |
 
 Checked with a file of three tones, 220 Hz only left, 1 kHz in the middle and 5 kHz only right: pitch, side, levels (-23.0 dB), correlation (+0.20) and envelope (-26.0 dB, the 220 Hz alone) were those of the file.
+
+## Values in the futuristic looks
+
+These looks are made for watching; two of them also show values. They stand still while the music is paused.
+
+- **Cockpit rings**: level (RMS of the last 0.3 s, mean power of both channels, a sine at full scale is 0 dB) and correlation, renewed twice a second. The rings around them show the spectrum from 22 Hz to 22.6 kHz, left channel on the left, low notes above. The spectrum is lifted by 3 dB per octave and smoothed, so it shows the shape and not exact levels.
+- **Harmony net**: the strongest tone of every semitone from C2 to B8 (window 0.68 s). Partial tones that every instrument brings with it are taken away first. The brighter a note, the stronger it is; notes stand in the circle of fifths. The chord is the best fit of major, minor, 7, m7, maj7, dim and sus4 to the notes of about the last second, so the name comes up to 1.5 seconds late. "–" means that nothing fits. Inversions get the name of their root.
+
+In a test song with held chords, bass and drums every chord was named right. With broken chords, whose notes come one after the other, the name can be late or that of a related chord.

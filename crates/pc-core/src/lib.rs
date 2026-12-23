@@ -2,6 +2,7 @@
 
 pub mod colours;
 pub mod config;
+pub mod harmony;
 pub mod loudness;
 pub mod picture;
 pub mod playlist;

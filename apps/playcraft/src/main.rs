@@ -3,6 +3,7 @@
 
 mod analysis;
 mod app;
+mod future;
 mod icon;
 mod music;
 mod panels;

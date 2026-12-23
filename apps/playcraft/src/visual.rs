@@ -1,5 +1,6 @@
 //! The moving pictures under a song. All show the sound that is heard right now.
 
+use crate::future::Future;
 use crate::science::Science;
 use crate::theme;
 use eframe::egui::{self, epaint, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2};
@@ -38,7 +39,7 @@ fn heard(engine: Option<&Engine>, n: usize) -> Vec<f32> {
 }
 
 /// How much of the way to a new value is done after `dt` seconds.
-fn ease(dt: f32, seconds: f32) -> f32 {
+pub fn ease(dt: f32, seconds: f32) -> f32 {
     1.0 - (-dt / seconds).exp()
 }
 
@@ -147,6 +148,7 @@ pub struct Visual {
     /// The one of the look on the screen.
     turn: Vec2,
     science: Science,
+    future: Future,
 }
 
 /// Turned sideways and tipped, zoomed, moved on the screen.
@@ -201,12 +203,19 @@ impl Visual {
     }
 
     pub fn is_3d(look: Look) -> bool {
-        matches!(look, Look::Head | Look::Terrain) || look.is_measure()
+        matches!(look, Look::Head | Look::Terrain)
+            || look.is_measure()
+            || (look.is_future() && look != Look::Stream)
     }
 
     /// The values of a measurement in words.
     pub fn measured(&self) -> &str {
         &self.science.text
+    }
+
+    #[cfg(feature = "uitest")]
+    pub fn told(&self) -> String {
+        self.future.told()
     }
 
     #[cfg(feature = "uitest")]
@@ -221,7 +230,7 @@ impl Visual {
 
     /// These need more height than a spectrum.
     pub fn is_tall(look: Look) -> bool {
-        matches!(look, Look::Circle) || Visual::is_3d(look)
+        matches!(look, Look::Circle | Look::Stream) || Visual::is_3d(look)
     }
 
     /// Draws one look and moves it on by `dt` seconds. `ground` is the colour behind
@@ -279,6 +288,10 @@ impl Visual {
             Look::Stage => {
                 let moves = self.listen(engine, dt);
                 self.stage(p, r, dt) || moves
+            }
+            _ if look.is_future() => {
+                let turn = (self.turn, dt);
+                self.future.show(p, (r, place), look, engine, turn)
             }
             _ => {
                 let s = &mut self.science;
