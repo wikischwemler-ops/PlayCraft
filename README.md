@@ -40,7 +40,8 @@ A fast player for videos and music on Windows 11, written in Rust.
 
 ## What it does
 
-- **Picture by picture.** While paused, every notch of the mouse wheel is exactly one picture, forward or back. Over the timeline this works while playing too, and the video goes on afterwards. Pulling with the wheel button held moves it just as finely.
+- **Picture by picture.** While paused, every notch of the mouse wheel is exactly one picture, forward or back. Pulling with the wheel button held is just as fine. The video stays paused.
+- **Moving while it plays.** The wheel moves a running video by 2 seconds, pulling with the wheel button by any time, and it goes on from there at the same speed.
 - **Zoom.** Ctrl + wheel zooms in where the mouse is. Drag to move the picture, double-click to reset.
 - **Folders.** Play all files of a folder in order (1, 2, 10), switch with a click, reorder and remove entries, copy a file name with the button in front of it. Music and video folders have a list each: add several at once with +, play one or all of them. They stay, also after a restart, until you remove them.
 - **Goes on where you stopped.** A video opened again, even days later, starts at the place where you left it; one click goes to the start instead.
@@ -61,10 +62,11 @@ The full list, with everything that is still missing: [docs/features.md](docs/fe
 | Input | Effect |
 | --- | --- |
 | Wheel while paused, or `,` and `.` | one picture back or forward |
-| Wheel over the timeline | one picture back or forward; a running video goes on afterwards |
-| Hold the wheel button and pull sideways | move the video finely, one picture every 8 points |
+| Wheel over the timeline | the same as over the video; music: one second |
+| Hold the wheel button and pull sideways | every 8 points one picture while paused, one second while playing |
 | The same with music | one second instead of one picture, and it goes on playing |
-| Wheel while playing or over a cover, or Up / Down | volume |
+| Wheel over a running video | 2 seconds back or forward, in short videos less; the video goes on |
+| Wheel over the volume slider or a cover, or Up / Down | volume |
 | Wheel over the speed or volume slider | finely by 0.01x or 1 %, with Shift by 0.1x or 10 % |
 | Round arrow beside the speed | everything back to normal: speed, volume, equalizer off, zoom, rotation |
 | Ctrl + wheel | zoom at the mouse |

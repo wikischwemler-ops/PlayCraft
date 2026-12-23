@@ -38,7 +38,10 @@ const FINE_DRAG: f32 = 8.0;
 /// Kept free for drawing before the display changes its picture.
 const DRAW_TIME: Duration = Duration::from_millis(6);
 /// Rest of the wheel after which a video that was running goes on.
-const RESUME_AFTER: Duration = Duration::from_millis(500);
+const RESUME_AFTER: Duration = Duration::from_millis(300);
+/// Way of one notch in a running video, in seconds. Short videos move less, by a
+/// hundredth of their length.
+const NOTCH: f64 = 2.0;
 /// How often the place in a running video is kept.
 const KEEP_EVERY: Duration = Duration::from_secs(10);
 /// How long the way back to the start is offered.
@@ -864,8 +867,8 @@ impl App {
         }
     }
 
-    /// The wheel over the picture: zoom with Ctrl, single pictures while paused,
-    /// volume while playing.
+    /// The wheel over the picture: zoom with Ctrl, otherwise it moves
+    /// the time, see `fine_step`.
     fn wheel(&mut self, ctx: &egui::Context, area: Rect) {
         let Some(mouse) = ctx.pointer_latest_pos() else {
             return;
@@ -878,9 +881,6 @@ impl App {
                     self.view
                         .zoom_at(1.2f32.powf(notches), (at.x, at.y), win, pic);
                 }
-            } else if self.is_playing() {
-                self.fine = 0.0;
-                self.change_volume(notches * 0.05);
             } else {
                 self.wheel_step(notches);
             }
@@ -890,16 +890,23 @@ impl App {
     fn wheel_step(&mut self, notches: f32) {
         // towards you goes forward, like scrolling down a page
         let dir = if self.cfg.wheel_reversed { 1.0 } else { -1.0 };
-        self.fine_step(notches * dir);
+        let length = self.info.as_ref().map_or(0.0, |i| i.duration);
+        let running = (length / 100.0).clamp(0.5, NOTCH);
+        self.fine_step(notches * dir, running);
     }
 
-    /// Moves by pictures, a running video waits meanwhile. Parts of a picture add up.
-    /// Music moves by seconds and goes on.
-    fn fine_step(&mut self, pictures: f32) {
+    /// A paused video moves by pictures and stays paused; parts of a picture add up.
+    /// A running one moves by `running` seconds each and goes on. Music moves by
+    /// seconds.
+    fn fine_step(&mut self, pictures: f32, running: f64) {
         if pictures == 0.0 {
             return;
         }
-        self.hold();
+        if !self.is_song && self.is_playing() {
+            self.hold();
+            self.fine = 0.0;
+            return self.skip(f64::from(pictures) * running);
+        }
         if self.fine.signum() != pictures.signum() {
             self.fine = 0.0;
         }
@@ -911,7 +918,7 @@ impl App {
         }
     }
 
-    /// Pulling with the wheel button held moves the video finely.
+    /// Pulling with the wheel button held: a second or, paused, a picture per `FINE_DRAG`.
     pub fn fine_drag(&mut self, resp: &egui::Response) {
         let middle = egui::PointerButton::Middle;
         if resp.drag_started_by(middle) {
@@ -919,7 +926,7 @@ impl App {
         }
         if resp.dragged_by(middle) {
             self.hold();
-            self.fine_step(resp.drag_delta().x / FINE_DRAG);
+            self.fine_step(resp.drag_delta().x / FINE_DRAG, 1.0);
             resp.ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
         }
     }
@@ -1104,8 +1111,7 @@ impl App {
             );
         };
         let small = self.mode == Mode::Mini;
-        let left = if playing { clock(pos) } else { clock_ms(pos) };
-        text(ui, left, if small { 80.0 } else { 88.0 });
+        text(ui, clock_ms(pos), if small { 80.0 } else { 88.0 });
         let w = (ui.available_width() - 70.0).max(40.0);
         let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 22.0), Sense::click_and_drag());
         resp.widget_info(|| egui::WidgetInfo::slider(true, pos, "Position"));
@@ -1166,7 +1172,7 @@ impl App {
         if resp.drag_stopped_by(left) && self.scrub_playing.take() == Some(true) {
             e.play();
         }
-        // finely: one picture per notch, a running video goes on afterwards
+        // paused by pictures, running by seconds
         if resp.contains_pointer() && self.dialog.is_none() {
             for (notches, _) in wheel_notches(ui.ctx()) {
                 self.wheel_step(notches);
