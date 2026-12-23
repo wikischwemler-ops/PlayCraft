@@ -222,6 +222,10 @@ impl App {
         self.cfg.large_cover = !self.cfg.large_cover;
     }
 
+    pub fn look_is_reset(&self) -> bool {
+        self.music.visual.is_reset(self.cfg.look)
+    }
+
     /// Turned and zoomed looks as at the start.
     pub fn reset_look(&mut self) {
         self.music.visual.reset(self.cfg.look);

@@ -106,6 +106,8 @@ pub struct Config {
     /// Wheel away from you goes forward.
     pub wheel_reversed: bool,
     pub check_updates: bool,
+    /// Videos go on where the user stopped watching.
+    pub go_on: bool,
     /// The moving picture under a song.
     pub look: Look,
     /// A large cover with the moving picture below it, instead of a small one in
@@ -136,6 +138,7 @@ impl Default for Config {
             hardware: true,
             wheel_reversed: false,
             check_updates: true,
+            go_on: true,
             look: Look::default(),
             large_cover: false,
             colours: Colours::default(),

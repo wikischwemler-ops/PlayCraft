@@ -130,6 +130,7 @@ pub enum Icon {
     Plus,
     Chart,
     Copy,
+    Reset,
 }
 
 /// Paints an icon into a square of 24 x 24 units around `c`.
@@ -200,6 +201,11 @@ pub fn paint(p: &egui::Painter, icon: Icon, c: Pos2, size: f32, col: Color32) {
             arc(12.0, 13.0, 8.5, -125.0, 205.0);
             line(&[(10.6, 2.6), (7.0, 6.0), (10.8, 8.8)]);
             label("10");
+        }
+        Icon::Reset => {
+            arc(12.0, 13.0, 8.0, -125.0, 205.0);
+            line(&[(10.6, 2.8), (7.0, 6.2), (10.8, 9.0)]);
+            p.circle_filled(at(12.0, 13.0), 2.2 * k, col);
         }
         Icon::Forward30 => {
             arc(12.0, 13.0, 8.5, -55.0, -385.0);
@@ -315,8 +321,19 @@ pub fn paint(p: &egui::Painter, icon: Icon, c: Pos2, size: f32, col: Color32) {
 }
 
 pub fn icon_button(ui: &mut Ui, icon: Icon, tip: &str, active: bool, enabled: bool) -> Response {
+    sized_button(ui, (icon, 36.0), tip, active, enabled)
+}
+
+/// `icon_button` in another size.
+pub fn sized_button(
+    ui: &mut Ui,
+    (icon, size): (Icon, f32),
+    tip: &str,
+    active: bool,
+    enabled: bool,
+) -> Response {
     let (r, resp) = ui.allocate_exact_size(
-        Vec2::splat(36.0),
+        Vec2::splat(size),
         if enabled {
             Sense::click()
         } else {
@@ -332,7 +349,7 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, tip: &str, active: bool, enabled: bo
         (true, true) => ACCENT,
         (true, false) => TEXT,
     };
-    paint(ui.painter(), icon, r.center(), 20.0, col);
+    paint(ui.painter(), icon, r.center(), size / 1.8, col);
     resp.on_hover_text(tip)
 }
 

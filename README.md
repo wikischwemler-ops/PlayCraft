@@ -8,6 +8,9 @@ A fast player for videos and music on Windows 11, written in Rust.
 ![A paused video, zoomed in](docs/images/zoom.png)
 *Paused and zoomed in: the wheel moves the video picture by picture.*
 
+![A video going on where it was left](docs/images/goes-on.png)
+*Opened again days later, a video goes on where you stopped.*
+
 ![Slow motion set with the speed slider](docs/images/slow-motion.png)
 *The speed slider is always in view, from 0.1x to 4x.*
 
@@ -37,10 +40,11 @@ A fast player for videos and music on Windows 11, written in Rust.
 
 ## What it does
 
-- **Picture by picture.** While paused, every notch of the mouse wheel is exactly one picture, forward or back. Over the timeline this works while playing too, and pulling with the wheel button held moves the video just as finely.
+- **Picture by picture.** While paused, every notch of the mouse wheel is exactly one picture, forward or back. Over the timeline this works while playing too, and the video goes on afterwards. Pulling with the wheel button held moves it just as finely.
 - **Zoom.** Ctrl + wheel zooms in where the mouse is. Drag to move the picture, double-click to reset.
 - **Folders.** Play all files of a folder in order (1, 2, 10), switch with a click, reorder and remove entries, copy a file name with the button in front of it. Music and video folders have a list each: add several at once with +, play one or all of them. They stay, also after a restart, until you remove them.
-- **Speed slider** from 0.1x to 4x; voices keep their pitch.
+- **Goes on where you stopped.** A video opened again, even days later, starts at the place where you left it; one click goes to the start instead.
+- **Speed slider** from 0.1x to 4x, also finely with the wheel, like the volume; voices keep their pitch. One small button sets everything back to normal.
 - **Music** (MP3, M4A, AAC, FLAC, WAV, WMA, OGG, Opus) with title, artist and cover, whole folders with their subfolders, and it goes on while the window is minimised.
 - **Eight moving looks of the music**: light lines, mountains, mountains in 3D, LED dots and bars show the pitches; a net around the head, a circle of directions and a sound stage show where the sound comes from. They fill the window, with a small round cover in the corner. Right click to choose, pull to turn the ones in 3D.
 - **Six futuristic looks**: a hologram that bulges with the pitches, cockpit rings with level, correlation and the spectrum of both sides, a plasma field between left and right, a particle stream, a flight through a tunnel of spectra, and a harmony net that ties notes sounding together and names the chord.
@@ -57,10 +61,12 @@ The full list, with everything that is still missing: [docs/features.md](docs/fe
 | Input | Effect |
 | --- | --- |
 | Wheel while paused, or `,` and `.` | one picture back or forward |
-| Wheel over the timeline | one picture back or forward, also while playing (the video stops) |
+| Wheel over the timeline | one picture back or forward; a running video goes on afterwards |
 | Hold the wheel button and pull sideways | move the video finely, one picture every 8 points |
 | The same with music | one second instead of one picture, and it goes on playing |
 | Wheel while playing or over a cover, or Up / Down | volume |
+| Wheel over the speed or volume slider | finely by 0.01x or 1 %, with Shift by 0.1x or 10 % |
+| Round arrow beside the speed | everything back to normal: speed, volume, equalizer off, zoom, rotation |
 | Ctrl + wheel | zoom at the mouse |
 | Double-click | video: reset the zoom, otherwise full screen |
 | Click, Space | play or pause |
@@ -85,7 +91,7 @@ PlayCraft decodes with the codecs of Windows. MP4 with H.264 works everywhere; H
 
 ## Privacy
 
-PlayCraft sends no data about you or your files. At start it asks GitHub for the newest release; this can be switched off under *More options*. Settings and the lists of recent files and folders are kept in `%APPDATA%\PlayCraft\config.json`.
+PlayCraft sends no data about you or your files. At start it asks GitHub for the newest release; this can be switched off under *More options*. Settings and the lists of recent files and folders are kept in `%APPDATA%\PlayCraft\config.json`, the places where you stopped watching videos in `config.places.json` beside it. Switching off *Go on where a video was left* deletes that file.
 
 ## Build
 
