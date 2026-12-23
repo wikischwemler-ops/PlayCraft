@@ -185,8 +185,8 @@ impl State {
 /// The sound of the last second, for the spectrum.
 #[derive(Default)]
 pub(crate) struct Scope {
-    /// One channel, before the volume. The last sample is number `written`.
-    recent: VecDeque<f32>,
+    /// Left and right, before the volume. The last pair is number `written`.
+    recent: VecDeque<[f32; 2]>,
     written: u64,
     /// Samples heard so far, and when that was asked.
     heard: Option<(u64, Instant)>,
@@ -196,7 +196,7 @@ impl Scope {
     pub fn clear(&mut self) {
         *self = Scope::default();
     }
-    pub fn push(&mut self, v: f32) {
+    pub fn push(&mut self, v: [f32; 2]) {
         self.recent.push_back(v);
         self.written += 1;
         if self.recent.len() > RATE as usize {
@@ -468,9 +468,15 @@ impl Engine {
         self.shared.lock().equalizer = gains;
     }
 
-    /// The `n` samples that lead to the sound heard right now, after the equalizer
-    /// and before the volume. Empty while nothing plays.
+    /// Like `heard_both`, left and right mixed.
     pub fn heard(&self, n: usize) -> Vec<f32> {
+        let s = self.heard_both(n);
+        s.iter().map(|[l, r]| (l + r) / 2.0).collect()
+    }
+
+    /// The `n` pairs of samples that lead to the sound heard right now, after the
+    /// equalizer and before the volume. Empty while nothing plays.
+    pub fn heard_both(&self, n: usize) -> Vec<[f32; 2]> {
         if !self.is_playing() {
             return Vec::new();
         }

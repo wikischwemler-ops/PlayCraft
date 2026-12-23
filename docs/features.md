@@ -29,6 +29,8 @@ Compared with the video part of the reference player, whose functions were taken
 | Folder with subfolders (artist, album), videos and music mixed | Yes |
 | Next song by itself, also while the window is minimised; broken songs are skipped | Yes |
 | Live spectrum: 4096 point FFT of the sound after the equalizer, before the volume | Yes, tested with tones of every band |
+| Eight looks of the music, kept for the next start: light lines, mountains, 3D mountains, LED dots, net around the head, circle of directions, sound stage, bars | Yes |
+| Direction of the sound for 30 ranges of pitch, from the levels of both channels and what they have in common; opposite sound counts as coming from behind. In the net, height stands for pitch | Yes, tested with tones of known direction |
 | Equalizer with the spectrum above its sliders | Yes, the effect was checked in the spectrum, not by ear |
 | Wheel over the timeline or pulling with the wheel button: one second | Yes |
 | Media display of Windows with title, artist and cover, "next" from there | Yes |
@@ -78,7 +80,7 @@ Compared with the video part of the reference player, whose functions were taken
 | Fill the window without black bars | Built |
 | Rotate; videos of phones are turned upright by themselves | Yes for phone videos, button built |
 | Properties of the file | Yes |
-| Updates: check at start and on request, download, checksum, start of the installer | Yes, tested with release 0.1.0 up to the first page of the installer; installing over an older version this way was not checked |
+| Updates: check at start and on request, download, checksum, start of the installer | Yes, tested with release 0.1.0 and by updating an installed 0.1.0 to 0.2.0 |
 | Start page with recent files and folders | Yes |
 | Light theme, accent colour | No |
 

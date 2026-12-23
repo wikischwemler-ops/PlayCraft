@@ -13,6 +13,7 @@ mod theme;
 mod uitest;
 mod updater;
 mod video;
+mod visual;
 
 use eframe::egui;
 use std::path::PathBuf;
