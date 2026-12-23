@@ -3,7 +3,7 @@
 //!
 //! Commands, one per line: `wait <ms>`, `move x y`, `click x y`, `rclick x y`, `double x y`,
 //! `drag x1 y1 x2 y2`,
-//! `mdrag` (the same with the wheel button), `wheel <notches>`, `zoom <notches>` (wheel with Ctrl),
+//! `mdrag` (the same with the wheel button), `wheel <notches>`, `zoom <notches>` (wheel with Ctrl), `swheel` (with Shift),
 //! `key <name> [ctrl] [shift]`, `size w h`, `state <label>`, `csv <file>`, `keep music|video <folder>|<folder>`, `shot <file.png>`, `quit`.
 
 use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2, Vec2, ViewportCommand};
@@ -140,11 +140,11 @@ impl Script {
                 }
                 self.queued.push_back(vec![self.button(false, button)]);
             }
-            c @ ("wheel" | "zoom") => {
-                let modifiers = if c == "zoom" {
-                    Modifiers::CTRL
-                } else {
-                    Modifiers::NONE
+            c @ ("wheel" | "zoom" | "swheel") => {
+                let modifiers = match c {
+                    "zoom" => Modifiers::CTRL,
+                    "swheel" => Modifiers::SHIFT,
+                    _ => Modifiers::NONE,
                 };
                 for _ in 0..n(1).abs() as usize {
                     self.queued.push_back(vec![Event::MouseWheel {
@@ -197,7 +197,19 @@ impl Script {
         }
     }
 
+    /// Copied text goes to the log, the clipboard of the user stays as it is.
+    fn catch_copies(&mut self, ctx: &egui::Context) {
+        let all = ctx.output_mut(|o| std::mem::take(&mut o.commands));
+        for c in all {
+            match c {
+                egui::OutputCommand::CopyText(t) => self.write(&format!("copied {t}")),
+                c => ctx.send_cmd(c),
+            }
+        }
+    }
+
     pub fn save_shot(&mut self, ctx: &egui::Context) {
+        self.catch_copies(ctx);
         let img = ctx.input(|i| {
             i.events.iter().find_map(|e| match e {
                 Event::Screenshot { image, .. } => Some(image.clone()),

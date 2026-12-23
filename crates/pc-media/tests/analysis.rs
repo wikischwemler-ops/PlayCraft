@@ -1,7 +1,7 @@
 //! Measures small files with known content.
 
 use pc_core::spectrum::strongest;
-use pc_media::analysis::{scan_sound, Job, Moment, SoundMeter, SoundScan, ROWS};
+use pc_media::analysis::{scan_sound, Cut, DetailMeter, Job, Moment, SoundMeter, SoundScan, ROWS};
 use pc_media::reader::AudioReader;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -88,6 +88,47 @@ fn moments_in_any_order() {
     assert!(strongest(&ask(60.0, 8192).power, 1.0).is_none());
     let a = ask(1.5, 8192);
     assert!((strongest(&a.power, a.step()).unwrap().0 - 440.0).abs() < 1.0);
+}
+
+#[test]
+fn parts_of_the_spectrogram() {
+    let m = DetailMeter::new(&data("tone.flac"), None, Arc::new(|| {}));
+    let ask = |from: f64, to: f64, low: f32, high: f32, columns: usize, size: usize| {
+        let cut = Cut {
+            from,
+            to,
+            low,
+            high,
+            columns,
+            size,
+        };
+        // the one before is no longer wanted and must not come later
+        m.ask(Cut { size: 2048, ..cut });
+        m.ask(cut);
+        until("part", || m.answer().filter(|d| d.cut == cut))
+    };
+    // close, wide, back again, and beyond the end
+    for (from, to, low, high, columns, size) in [
+        (1.0, 1.2, 400.0, 500.0, 300, 8192),
+        (0.3, 2.7, 20.0, 20_000.0, 5, 4096),
+        (0.5, 1.0, 200.0, 800.0, 64, 4096),
+        (2.0, 6.0, 200.0, 800.0, 40, 4096),
+    ] {
+        let d = ask(from, to, low, high, columns, size);
+        assert_eq!(d.levels.len(), columns * ROWS);
+        for (c, column) in d.levels.chunks(ROWS).enumerate() {
+            let t = from + (c as f64 + 0.5) * (to - from) / columns as f64;
+            let top = (0..ROWS).max_by_key(|i| column[*i]).unwrap();
+            let db = -120.0 * (1.0 - f32::from(column[top]) / 255.0);
+            if t > 3.3 {
+                assert_eq!(column[top], 0, "{t}: silence after the end");
+            } else if t < 2.7 {
+                let hz = low * (high / low).powf((top as f32 + 0.5) / ROWS as f32);
+                assert!((hz / 440.0 - 1.0).abs() < 0.03, "{t}: {hz}");
+                assert!((db + 18.06).abs() < 1.6, "{t}: {db}");
+            }
+        }
+    }
 }
 
 #[test]
