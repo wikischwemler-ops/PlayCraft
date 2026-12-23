@@ -47,7 +47,7 @@ Compared with the video part of the reference player, whose functions were taken
 | Spectrogram, loudness and peaks of a whole track; a click goes there | Yes, compared with FFmpeg |
 | Export of each page as CSV | Yes, the save dialog itself was not checked by hand |
 | HDR videos | Built, stored values only, not compared |
-| Sound with more than two channels | Built, not compared |
+| Sound with six channels (5.1) | Yes, compared with FFmpeg |
 
 ## Playback
 

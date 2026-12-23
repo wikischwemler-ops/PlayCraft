@@ -116,8 +116,8 @@ pub fn more_menu(app: &mut App, ui: &Ui, button: &Response) {
                 crate::platform::show_in_folder(p);
             }
         }
-        if entry(ui, "Analysis", "A", app.analysis.open) {
-            app.toggle_analysis();
+        if entry(ui, "Analysis", "A", app.analysis_shown()) {
+            app.toggle_analysis(&ctx);
         }
         if entry(ui, "Properties...", "Ctrl+I", false) {
             app.dialog = Some(Dialog::Properties);

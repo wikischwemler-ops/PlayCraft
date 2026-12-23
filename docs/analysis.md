@@ -28,7 +28,7 @@ Rate and channels stay as in the file.
 | Value | Meaning |
 | --- | --- |
 | Spectrum | Hann window, 2048 to 32768 samples around the current moment; a sine at full scale has 0 dBFS; mean power of the channels |
-| Strongest tone | place and level interpolated between the steps, exact to a few hundredths of a hertz for a steady tone |
+| Strongest tone | place and level interpolated between the steps, exact to about 0.05 Hz for a steady tone and 8192 samples |
 | Spectrogram | 4096 samples per transform, half overlapping, 20 Hz to 20 kHz |
 | Loudness | integrated, momentary (0.4 s) and short-term (3 s) after ITU-R BS.1770, gated at -70 LUFS and 10 LU below the mean |
 | Loudness range | after EBU Tech 3342 |
@@ -42,8 +42,10 @@ Against FFmpeg (`ebur128`, `astats`, `signalstats`), with songs and test clips m
 
 - Loudness, loudness range, sample peak and true peak agree within the one decimal FFmpeg prints; RMS within 0.06 dB. Tracks shorter than 3 seconds have no loudness range here.
 - Min, max, mean and change of the luma agree for 400 pictures of H.264, 150 of HEVC with 10 bit, 300 of VP9 and 92 of a rotated clip, apart from rounding (0.0005). For an old AVI file (MPEG-4) the decoders of Windows and FFmpeg differ by one code value.
+- The 5.1 test (FLAC and AAC) agrees as well, with the deep channel left out of the loudness.
+- Single pixels were compared in a normal and in a rotated clip and were equal.
 - Tones of known frequency and level, and pictures of known content, are part of the automatic tests.
 
-Not compared: sound with more than two channels, and HDR.
+Not compared: HDR, and sound with other channel layouts than mono, stereo and 5.1.
 
 The time of a sound counts from the first sample Windows delivers. AAC files begin with about 20 ms that the encoder added.

@@ -73,6 +73,10 @@ impl View {
 
     /// Keeps the picture over the window; a side that fits is centred.
     pub fn clamp(&mut self, window: (f32, f32), picture: (f32, f32)) {
+        // no room for a picture: nothing to place
+        if window.0 < 1.0 || window.1 < 1.0 {
+            return;
+        }
         let k = self.scale(window, picture);
         let limit = |c: f32, win: f32, pic: f32| {
             let half = win / (2.0 * pic * k);
@@ -174,5 +178,13 @@ mod tests {
         }
         assert_eq!(stored_point(place, (9.0, 50.0), 0), None);
         assert_eq!(stored_point(place, (50.0, 221.0), 1), None);
+    }
+
+    #[test]
+    fn no_room_is_no_crash() {
+        let mut v = View::default();
+        v.clamp((480.0, 0.0), (1920.0, 1080.0));
+        v.clamp((0.0, -3.0), (1920.0, 1080.0));
+        assert!(v.is_reset());
     }
 }

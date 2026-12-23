@@ -61,4 +61,4 @@ Pictures around the shown one are kept ready, so a step only shows the next one;
 
 Checked in the running player with numbered pictures: 40 notches forward and 40 back end on the same picture. The tests do the same with B pictures, a single key picture, open groups and changing frame rates.
 
-With the analysis open, videos still played without leaving out a picture (1080p60 and 4K30); drawing an update took 1 ms at most in 95 of 100 cases. Measuring a whole file needs about 0.4 s for a song of half a minute. For a video it is roughly 8 ms per 1080p picture and 25 ms per 4K picture, most of it for fetching the picture from the graphics card.
+With the analysis open, videos still played without leaving out a picture (1080p60 and 4K30), also while all pictures of the same video were measured in the background; drawing an update took 1 ms at most in 95 of 100 cases. Measuring a whole file needs about 0.4 s for a song of half a minute. For a video it is roughly 8 ms per 1080p picture and 25 ms per 4K picture, most of it for fetching the picture from the graphics card.

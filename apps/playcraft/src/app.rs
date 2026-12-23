@@ -701,7 +701,7 @@ impl App {
                     };
                     self.set_mode(ctx, to);
                 }
-                (false, _, Key::A) if playing_view => self.toggle_analysis(),
+                (false, _, Key::A) if playing_view => self.toggle_analysis(ctx),
                 (_, _, Key::Num0) => self.view = View::default(),
                 (false, _, Key::Minus) => self.nudge_speed(-1),
                 (false, _, Key::Plus | Key::Equals) => self.nudge_speed(1),
@@ -1181,9 +1181,9 @@ impl App {
             if icon_button(u, Icon::List, "Playlist (Ctrl+L)", self.list_open, true).clicked() {
                 self.list_open = !self.list_open;
             }
-            let on = self.analysis.open;
+            let on = self.analysis_shown();
             if icon_button(u, Icon::Chart, "Analysis (A)", on, true).clicked() {
-                self.toggle_analysis();
+                self.toggle_analysis(&ctx);
             }
             if self.is_song {
                 let on = self.cfg.equalizer_on;

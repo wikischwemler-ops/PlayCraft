@@ -717,6 +717,11 @@ pub struct AudioReader {
     pub codec: String,
     pub rate: u32,
     pub channels: usize,
+    /// Time of the first sample, for files that do not count from 0 (TS): their
+    /// jumps do.
+    offset: i64,
+    /// One channel that the decoder delivers twice; only one is passed on.
+    doubled: bool,
 }
 
 /// Whether the file has a video track, readable or not.
@@ -783,13 +788,14 @@ impl AudioReader {
         init_thread()?;
         let reader = open_reader(path, None, true)?;
         let codec;
-        let (rate, channels);
+        let (rate, channels, stored);
         // SAFETY: media type calls on the selected stream.
         unsafe {
             let native = reader
                 .GetNativeMediaType(stream, 0)
                 .context("this file has no sound")?;
             codec = sound_name(&native);
+            stored = native.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS).unwrap_or(0);
             reader.SetStreamSelection(stream, true)?;
             let t = MFCreateMediaType()?;
             t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
@@ -806,22 +812,58 @@ impl AudioReader {
             rate = now.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND)?;
             channels = now.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS)? as usize;
         }
-        Ok(AudioReader {
+        let mut r = AudioReader {
             duration: duration_of(&reader),
             reader,
             stream,
             codec,
             rate,
             channels,
-        })
+            offset: 0,
+            doubled: false,
+        };
+        let first = r.next()?;
+        if let Some((t, _)) = &first {
+            if *t > (0.25 * TICKS) as i64 {
+                r.offset = *t;
+            }
+        }
+        if to.is_none() && stored == 1 && channels == 2 {
+            // some decoders make two channels out of one, others find a real second
+            // one: look at the first two seconds
+            let mut block = first;
+            let mut seen = 0;
+            r.doubled = true;
+            while let Some((_, s)) = block {
+                r.doubled &= s.as_chunks::<2>().0.iter().all(|p| p[0] == p[1]);
+                seen += s.len() / 2;
+                if !r.doubled || seen >= 2 * rate as usize {
+                    break;
+                }
+                block = r.next_as_decoded()?;
+            }
+            if r.doubled {
+                r.channels = 1;
+            }
+        }
+        seek(&r.reader, 0)?;
+        Ok(r)
     }
 
     pub fn seek(&self, time: i64) -> Result<()> {
-        seek(&self.reader, time)
+        seek(&self.reader, time - self.offset)
     }
 
     /// Next block: start time and samples, None at the end.
     pub fn next(&self) -> Result<Option<(i64, Vec<f32>)>> {
+        let mut block = self.next_as_decoded()?;
+        if let Some((_, s)) = block.as_mut().filter(|_| self.doubled) {
+            *s = s.iter().step_by(2).copied().collect();
+        }
+        Ok(block)
+    }
+
+    fn next_as_decoded(&self) -> Result<Option<(i64, Vec<f32>)>> {
         // SAFETY: the buffer is locked while its samples are copied.
         unsafe {
             loop {

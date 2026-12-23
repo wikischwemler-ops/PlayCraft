@@ -1,7 +1,7 @@
 //! The panel with measured values and graphs of the current file, and their export
 //! as a table.
 
-use crate::app::App;
+use crate::app::{App, Mode};
 use crate::theme;
 use eframe::egui::{
     self, Align2, Color32, ColorImage, FontId, Pos2, Rect, RichText, Sense, Stroke, TextureHandle,
@@ -26,6 +26,9 @@ const GRID: Color32 = Color32::from_rgb(33, 45, 50);
 /// Room for the numbers left of and below a graph.
 const LEFT: f32 = 40.0;
 const BELOW: f32 = 18.0;
+/// Lowest height of the panel, and the size a small window gets when it opens.
+const LEAST: f32 = 150.0;
+const WINDOW: Vec2 = Vec2::new(620.0, 560.0);
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Tab {
@@ -531,8 +534,21 @@ impl App {
         }
     }
 
-    pub fn toggle_analysis(&mut self) {
-        self.analysis.open = !self.analysis.open;
+    /// The panel is in view, not only wanted.
+    pub fn analysis_shown(&self) -> bool {
+        self.analysis.open && self.mode == Mode::Normal
+    }
+
+    pub fn toggle_analysis(&mut self, ctx: &egui::Context) {
+        self.analysis.open = !self.analysis_shown();
+        if self.analysis.open && self.mode != Mode::Normal {
+            // full screen and mini player have no room for it
+            self.set_mode(ctx, Mode::Normal);
+        }
+        let size = ctx.screen_rect().size();
+        if self.analysis.open && (size.x < WINDOW.x || size.y < WINDOW.y) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size.max(WINDOW)));
+        }
         if !self.analysis.open {
             // stops the work in the background
             self.analysis.reset(None);
@@ -541,11 +557,15 @@ impl App {
 
     pub fn analysis_panel(&mut self, ctx: &egui::Context) {
         self.measure(ctx);
-        let most = (ctx.screen_rect().height() * 0.6).max(160.0);
+        // the picture keeps some room as well
+        let most = (ctx.available_rect().height() - 90.0).min(ctx.screen_rect().height() * 0.6);
+        if most < LEAST {
+            return;
+        }
         egui::TopBottomPanel::bottom("analysis")
             .resizable(true)
             .default_height(310.0_f32.min(most))
-            .height_range(150.0..=most)
+            .height_range(LEAST..=most)
             .frame(
                 egui::Frame::NONE
                     .fill(theme::BAR)
@@ -556,7 +576,7 @@ impl App {
                 ui.add_space(4.0);
                 let body = ui.available_rect_before_wrap();
                 ui.allocate_rect(body, Sense::hover());
-                let split = body.left() + (body.width() * 0.3).clamp(170.0, 330.0);
+                let split = body.left() + (body.width() * 0.3).clamp(262.0, 330.0);
                 let left = Rect::from_min_max(body.min, Pos2::new(split - 12.0, body.bottom()));
                 let right = Rect::from_min_max(Pos2::new(split, body.top()), body.max);
                 let mut left = ui.new_child(egui::UiBuilder::new().max_rect(left));
@@ -580,8 +600,8 @@ impl App {
     }
 
     fn analysis_head(&mut self, ui: &mut Ui) {
-        let ctx = ui.ctx().clone();
         let song = self.is_song();
+        let narrow = ui.available_width() < if song { 580.0 } else { 780.0 };
         ui.horizontal(|ui| {
             let tabs: &[(Tab, &str, &str)] = &[
                 (Tab::Picture, "Picture", "Values of the picture in view"),
@@ -609,37 +629,42 @@ impl App {
                     self.analysis.tab = *t;
                 }
             }
-            if self.analysis.tab == Tab::Spectrum {
-                ui.add_space(8.0);
-                ui.label(RichText::new("Samples").color(theme::MUTED));
-                for s in SIZES {
-                    let on = self.analysis.size == s;
-                    if ui
-                        .selectable_label(on, s.to_string())
-                        .on_hover_text(
-                            "More samples tell closer tones apart, fewer show faster changes",
-                        )
-                        .clicked()
-                    {
-                        self.analysis.size = s;
+            if !narrow {
+                self.analysis_tools(ui);
+            }
+        });
+        if narrow {
+            ui.horizontal(|ui| self.analysis_tools(ui));
+        }
+    }
+
+    fn analysis_tools(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        if self.analysis.tab == Tab::Spectrum {
+            egui::ComboBox::from_id_salt("samples")
+                .selected_text(format!("{} samples", self.analysis.size))
+                .show_ui(ui, |ui| {
+                    for s in SIZES {
+                        ui.selectable_value(&mut self.analysis.size, s, format!("{s} samples"));
                     }
+                })
+                .response
+                .on_hover_text("More samples tell closer tones apart, fewer show faster changes");
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button("Close").on_hover_text("A").clicked() {
+                self.toggle_analysis(&ctx);
+            }
+            let table = self.table_ready();
+            if ui
+                .add_enabled(table, egui::Button::new("Save as CSV..."))
+                .on_hover_text("The values of this page as a table")
+                .clicked()
+            {
+                if let Some((name, text)) = self.table() {
+                    self.save_table(&ctx, name, text);
                 }
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Close").on_hover_text("A").clicked() {
-                    self.toggle_analysis();
-                }
-                let table = self.table_ready();
-                if ui
-                    .add_enabled(table, egui::Button::new("Save as CSV..."))
-                    .on_hover_text("The values of this page as a table")
-                    .clicked()
-                {
-                    if let Some((name, text)) = self.table() {
-                        self.save_table(&ctx, name, text);
-                    }
-                }
-            });
         });
     }
 
@@ -724,8 +749,17 @@ impl App {
             }
         };
         // square for the colours, the rest in halves
-        let side = (all.height() - 19.0 - BELOW + LEFT + 6.0).min(all.width() * 0.34);
-        let half = (all.width() - side) / 2.0;
+        // with little room the vectorscope goes first, then the waveform
+        let graphs = match all.width() {
+            0.0..400.0 => 1,
+            400.0..480.0 => 2,
+            _ => 3,
+        };
+        let side = match graphs {
+            3 => (all.height() - 19.0 - BELOW + LEFT + 6.0).min(all.width() * 0.34),
+            _ => 0.0,
+        };
+        let half = (all.width() - side) / graphs.min(2) as f32;
         let part = |x: f32, w: f32| {
             Rect::from_min_size(
                 all.left_top() + Vec2::new(x, 0.0),
@@ -776,6 +810,9 @@ impl App {
             )
         });
 
+        if graphs < 2 {
+            return;
+        }
         let w = f64::from(m.format.width);
         let a = Axes::new(
             ui,
@@ -796,6 +833,9 @@ impl App {
         }
         a.hover(ui, "waveform", |x, y| format!("x {x:.0}, luma {y:.0}"));
 
+        if graphs < 3 {
+            return;
+        }
         let a = Axes::new(
             ui,
             part(half * 2.0, side),
@@ -1169,14 +1209,23 @@ impl App {
         let columns = s.columns.len() / ROWS;
         let old = self.analysis.spectrogram.as_ref().map(|t| t.0);
         if columns > 0 && old != Some(columns) {
-            let mut img = ColorImage::new([columns, ROWS], PLOT);
+            // graphics cards limit the size: long tracks share columns, the loudest shows
+            let share = columns.div_ceil(4096);
+            let wide = columns.div_ceil(share);
+            let mut img = ColorImage::new([wide, ROWS], PLOT);
+            let mut most = vec![0u8; ROWS];
             let shades: Vec<Color32> = (0..=255).map(|v| shade(v as f32 / 255.0)).collect();
             for (x, c) in s.columns.chunks(ROWS).enumerate() {
+                if x % share == 0 {
+                    most.fill(0);
+                }
                 for (y, v) in c.iter().enumerate() {
+                    most[y] = most[y].max(*v);
+                    let v = &most[y];
                     // -100 dB is dark, -10 dB is light
                     let db = FLOOR * (1.0 - f32::from(*v) / 255.0);
                     let t = ((db + 100.0) / 90.0).clamp(0.0, 1.0);
-                    img.pixels[(ROWS - 1 - y) * columns + x] = shades[(t * 255.0) as usize];
+                    img.pixels[(ROWS - 1 - y) * wide + x / share] = shades[(t * 255.0) as usize];
                 }
             }
             let t = ui
