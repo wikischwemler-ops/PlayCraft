@@ -57,3 +57,20 @@ Against FFmpeg (`ebur128`, `astats`, `signalstats`), with songs and test clips m
 Not compared: HDR, and sound with other channel layouts than mono, stereo and 5.1.
 
 The time of a sound counts from the first sample Windows delivers. AAC files begin with about 20 ms that the encoder added.
+
+## Measurements in 3D while the music plays
+
+Right click on the moving picture under a song and choose one. These six show the sound that is heard at this moment, **after** the equalizer and before the volume. Nothing is smoothed or lifted. While paused they show the last sound and can still be turned, zoomed and read.
+
+0 dB is a sine at full scale. Levels of both channels together are the mean of their powers, so a tone in only one channel reads 3 dB lower. Seconds are seconds of listening, also at another speed. The sample rate is 48 kHz.
+
+| Look | What is measured |
+| --- | --- |
+| Waterfall spectrum | Hann window of 4096 samples (85 ms), a new row every 40 ms, 2.6 s in view; highest level in each of 120 equal musical steps from 20 Hz to 20 kHz. Peaks are corrected between the steps of the transform. Tones closer than about 40 Hz run into each other |
+| Pitch helix | One turn is one octave, C2 to B8, A4 = 440 Hz; the strongest tone of every semitone with its distance in cents, down to -60 dB. Window 0.68 s below C5, 0.17 s from there on, which tells neighbouring semitones apart down to C2; short notes read lower for that reason |
+| Stereo field | Same window as the waterfall; level over pitch and side in 60 x 41 places. The side comes from the levels of both channels alone, so opposite sound of equal level lies in the middle. Height and place of a summit are measured, its slopes are only drawn so that it can be seen |
+| Phase space | 40 ms of both channels mixed, each value against the values one and two delays earlier. The delay is the first zero of the autocorrelation, at most 16.7 ms, and follows the music slowly; a pure tone gives a ring |
+| Analytic signal | 25 ms of both channels mixed: real part, imaginary part (Hilbert transform over 8192 samples) and envelope (orange), the wave as a shadow on the wall. It starts where the wave rises through zero and is up to 0.1 s behind the sound |
+| Stereo trace | 60 ms of left against right like on a vector scope: equal sound up and down, opposite sound sideways. Correlation and level (RMS, a sine at full scale is 0 dB) over 0.3 s |
+
+Checked with a file of three tones, 220 Hz only left, 1 kHz in the middle and 5 kHz only right: pitch, side, levels (-23.0 dB), correlation (+0.20) and envelope (-16.5 dB) were those of the file.

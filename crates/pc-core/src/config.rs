@@ -18,10 +18,16 @@ pub enum Look {
     Circle,
     Stage,
     Bars,
+    Waterfall,
+    Helix,
+    Field,
+    Phase,
+    Analytic,
+    Trace,
 }
 
 impl Look {
-    pub const ALL: [Look; 8] = [
+    pub const ALL: [Look; 14] = [
         Look::Lines,
         Look::Mountains,
         Look::Terrain,
@@ -30,7 +36,18 @@ impl Look {
         Look::Circle,
         Look::Stage,
         Look::Bars,
+        Look::Waterfall,
+        Look::Helix,
+        Look::Field,
+        Look::Phase,
+        Look::Analytic,
+        Look::Trace,
     ];
+
+    /// Shows measured values with axes and units.
+    pub fn is_measure(self) -> bool {
+        self as usize >= Look::Waterfall as usize
+    }
 
     pub fn next(self) -> Look {
         Look::ALL[(self as usize + 1) % Look::ALL.len()]
@@ -46,6 +63,12 @@ impl Look {
             Look::Circle => "Circle of directions",
             Look::Stage => "Sound stage",
             Look::Bars => "Bars",
+            Look::Waterfall => "Waterfall spectrum",
+            Look::Helix => "Pitch helix",
+            Look::Field => "Stereo field",
+            Look::Phase => "Phase space",
+            Look::Analytic => "Analytic signal",
+            Look::Trace => "Stereo trace",
         }
     }
 }
@@ -66,6 +89,8 @@ pub struct Config {
     pub check_updates: bool,
     /// The moving picture under a song.
     pub look: Look,
+    /// It fills the whole place instead of the lower part.
+    pub look_large: bool,
     /// Of the spectrogram.
     pub colours: Colours,
     pub recent_files: Vec<PathBuf>,
@@ -92,6 +117,7 @@ impl Default for Config {
             wheel_reversed: false,
             check_updates: true,
             look: Look::default(),
+            look_large: false,
             colours: Colours::default(),
             recent_files: Vec::new(),
             music_folders: Vec::new(),

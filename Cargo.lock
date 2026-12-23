@@ -787,7 +787,7 @@ dependencies = [
 
 [[package]]
 name = "exe-stamp"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "editpe",
@@ -1823,7 +1823,7 @@ dependencies = [
 
 [[package]]
 name = "pc-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -1832,7 +1832,7 @@ dependencies = [
 
 [[package]]
 name = "pc-media"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "pc-core",
@@ -1896,7 +1896,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "playcraft"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "eframe",

@@ -5,6 +5,7 @@ pub mod config;
 pub mod loudness;
 pub mod picture;
 pub mod playlist;
+pub mod signal;
 pub mod sound;
 pub mod span;
 pub mod spectrum;

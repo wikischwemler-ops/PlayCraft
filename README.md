@@ -17,6 +17,9 @@ A fast player for videos and music on Windows 11, written in Rust.
 ![Eight looks of the music: light lines, mountains, 3D mountains, LED dots, net around the head, circle of directions, sound stage, bars](docs/images/looks.png)
 *Eight looks of the same song. A click changes to the next one.*
 
+![Six measurements in 3D: waterfall spectrum, pitch helix, stereo field, phase space, analytic signal, stereo trace](docs/images/science.png)
+*Six measurements in 3D with axes and units, here in the large view.*
+
 ![The equalizer with the spectrum above its sliders](docs/images/equalizer.png)
 *The equalizer: ten bands, each under the part of the sound it changes.*
 
@@ -37,6 +40,7 @@ A fast player for videos and music on Windows 11, written in Rust.
 - **Speed slider** from 0.1x to 4x; voices keep their pitch.
 - **Music** (MP3, M4A, AAC, FLAC, WAV, WMA, OGG, Opus) with title, artist and cover, whole folders with their subfolders, and it goes on while the window is minimised.
 - **Eight moving looks of the music**: light lines, mountains, mountains in 3D, LED dots and bars show the pitches; a net around the head, a circle of directions and a sound stage show where the sound comes from. Click or press V for the next one, right click to choose, pull to turn the ones in 3D.
+- **Six measurements of the music in 3D**: waterfall spectrum, pitch helix, stereo field, phase space, analytic signal and stereo trace, with axes in Hz, dB and seconds. The mouse reads values, Ctrl + wheel zooms, and while paused the picture stands still. What each value means: [docs/analysis.md](docs/analysis.md#measurements-in-3d-while-the-music-plays).
 - **Live spectrum (FFT) and equalizer** with ten bands and presets. The spectrum shows the sound after the equalizer, so you see what a slider does.
 - **Analysis** of videos and music with calibrated values, graphs and export as CSV: histogram, waveform, vectorscope, sharpness, change between pictures, real picture rate; frequencies in dBFS, spectrogram, loudness after ITU-R BS.1770 / EBU R 128, true peak, correlation. Graphs over time can be zoomed down to a fifth of a second. See [docs/analysis.md](docs/analysis.md).
 - Subtitles (.srt, .vtt), sound tracks, shuffle, repeat, full screen, mini player, rotate, media keys.
@@ -59,7 +63,9 @@ The full list, with everything that is still missing: [docs/features.md](docs/fe
 | Left / Right | 10 seconds back / 30 seconds forward |
 | Page Up / Page Down | previous / next |
 | `-` / `+` / Backspace | slower / faster / normal speed |
-| V, click below the cover | music: next look; right click to choose, pull to turn in 3D |
+| V, click below the cover | music: next look; right click to choose |
+| Shift+V | music: large look instead of the cover, or back |
+| Pull, Ctrl + wheel, 0 on a look in 3D | turn, zoom at the mouse, as at the start |
 | A | analysis: measured values and graphs |
 | Wheel over a graph of time | zoom in time; with Shift in the frequencies of the spectrogram |
 | Drag, double-click on it | move, whole length again |

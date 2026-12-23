@@ -702,7 +702,9 @@ impl App {
                     self.set_mode(ctx, to);
                 }
                 (false, _, Key::A) if playing_view => self.toggle_analysis(ctx),
+                (false, true, Key::V) if playing_view && self.is_song => self.toggle_large(),
                 (false, _, Key::V) if playing_view && self.is_song => self.next_look(),
+                (_, _, Key::Num0) if self.is_song => self.reset_look(),
                 (_, _, Key::Num0) => self.view = View::default(),
                 (false, _, Key::Minus) => self.nudge_speed(-1),
                 (false, _, Key::Plus | Key::Equals) => self.nudge_speed(1),
@@ -798,7 +800,7 @@ impl App {
 
     /// A click on the picture or cover plays or pauses, a double click changes to
     /// the full screen and back.
-    fn click(&mut self, ctx: &egui::Context, resp: &egui::Response) {
+    pub fn click(&mut self, ctx: &egui::Context, resp: &egui::Response) {
         if resp.double_clicked() {
             self.click_at = None;
             if !self.view.is_reset() {
@@ -828,8 +830,11 @@ impl App {
     /// The mouse over the cover: the wheel is the volume.
     pub fn song_mouse(&mut self, ctx: &egui::Context, resp: &egui::Response) {
         if resp.contains_pointer() && self.dialog.is_none() {
-            for (notches, _) in wheel_notches(ctx) {
-                self.change_volume(notches * 0.05);
+            // with Ctrl it zooms the looks in 3D
+            for (notches, ctrl) in wheel_notches(ctx) {
+                if !ctrl {
+                    self.change_volume(notches * 0.05);
+                }
             }
         }
         self.fine_drag(resp);

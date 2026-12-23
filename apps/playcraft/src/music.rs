@@ -1,7 +1,8 @@
 //! Songs: titles and covers read in the background, and the view with the cover
 //! and the moving spectrum.
 
-use crate::app::{App, Mode};
+use crate::app::{wheel_turns, App, Mode};
+use crate::science;
 use crate::theme::{self, Icon};
 use crate::visual::{Visual, PITCH};
 use eframe::egui::{
@@ -158,10 +159,11 @@ impl Music {
     #[cfg(feature = "uitest")]
     pub fn describe(&self) -> String {
         format!(
-            "cover={} bars={:.2}/{:.2}",
+            "cover={} bars={:.2}/{:.2} measured=[{}]",
             self.picture.as_ref().is_some_and(|p| p.texture.is_some()),
             self.visual.loudest(),
             self.small_bars.iter().fold(0.0f32, |a, b| a.max(*b)),
+            self.visual.measured(),
         )
     }
 }
@@ -217,9 +219,55 @@ impl App {
         self.cfg.look = self.cfg.look.next();
         let name = self.cfg.look.name();
         if Visual::is_3d(self.cfg.look) {
-            self.note(format!("{name} (pull with the mouse to turn)"));
+            self.note(format!("{name} (pull to turn, Ctrl + wheel to zoom)"));
         } else {
             self.note(name);
+        }
+    }
+
+    /// The moving picture in the whole place, or the cover above it again.
+    pub fn toggle_large(&mut self) {
+        self.cfg.look_large = !self.cfg.look_large;
+    }
+
+    /// Turned and zoomed looks as at the start.
+    pub fn reset_look(&mut self) {
+        self.music.visual.reset(self.cfg.look);
+    }
+
+    fn look_menu(&mut self, ui: &mut Ui) {
+        let mut done = false;
+        ui.horizontal_top(|ui| {
+            for (head, measures) in [("Looks", false), ("Measurements in 3D", true)] {
+                ui.vertical(|ui| {
+                    ui.label(egui::RichText::new(head).color(theme::MUTED));
+                    for look in Look::ALL {
+                        if look.is_measure() != measures {
+                            continue;
+                        }
+                        let now = look == self.cfg.look;
+                        if ui.selectable_label(now, look.name()).clicked() {
+                            self.cfg.look = look;
+                            done = true;
+                        }
+                    }
+                    if measures {
+                        ui.separator();
+                        let large = self.cfg.look_large;
+                        if ui.selectable_label(large, "Large (Shift+V)").clicked() {
+                            self.toggle_large();
+                            done = true;
+                        }
+                        if ui.selectable_label(false, "Reset the view (0)").clicked() {
+                            self.reset_look();
+                            done = true;
+                        }
+                    }
+                });
+            }
+        });
+        if done {
+            ui.close_menu();
         }
     }
 
@@ -257,15 +305,23 @@ impl App {
             // the buttons lie over the lower part
             top.max.y -= 84.0;
         }
-        if !mini && self.failed.is_none() && area.height() > 260.0 {
-            let h = if Visual::is_tall(self.cfg.look) {
-                (area.height() * 0.46).clamp(60.0, 400.0)
-            } else {
-                (area.height() * 0.28).clamp(60.0, 220.0)
-            };
+        let shown = !mini && self.failed.is_none() && area.height() > 260.0;
+        let large = shown && self.cfg.look_large;
+        if shown {
             let mut r = top;
-            r.min.y = r.max.y - h;
-            top.max.y = r.min.y - 20.0;
+            if !large {
+                let h = if Visual::is_tall(self.cfg.look) {
+                    (area.height() * 0.46).clamp(60.0, 400.0)
+                } else {
+                    (area.height() * 0.28).clamp(60.0, 220.0)
+                };
+                r.min.y = r.max.y - h;
+                top.max.y = r.min.y - 20.0;
+            } else {
+                // room for the title and the measured values
+                let values = self.cfg.look.is_measure();
+                r.min.y += if values { 72.0 } else { 24.0 };
+            }
             r.max.y -= 18.0;
             // a click on the moving picture shows the next one
             let next = ui
@@ -274,22 +330,24 @@ impl App {
             next.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Next look of the music")
             });
-            if next.clicked() {
+            if large {
+                // it stands in for the cover: plays, pauses, full screen
+                self.click(&ctx, &next);
+            } else if next.clicked() {
                 self.next_look();
             }
-            next.context_menu(|ui| {
-                for look in Look::ALL {
-                    if ui
-                        .selectable_label(look == self.cfg.look, look.name())
-                        .clicked()
-                    {
-                        self.cfg.look = look;
-                        ui.close_menu();
+            next.context_menu(|ui| self.look_menu(ui));
+            if Visual::is_3d(self.cfg.look) {
+                if next.dragged_by(egui::PointerButton::Primary) {
+                    self.music.visual.pull(self.cfg.look, next.drag_delta());
+                }
+                if let Some(at) = next.hover_pos().filter(|_| self.dialog.is_none()) {
+                    for (n, keys) in wheel_turns(&ctx) {
+                        if keys.ctrl {
+                            self.music.visual.zoom(self.cfg.look, r, n, at);
+                        }
                     }
                 }
-            });
-            if next.dragged_by(egui::PointerButton::Primary) && Visual::is_3d(self.cfg.look) {
-                self.music.visual.pull(next.drag_delta());
             }
             self.fine_drag(&next);
             let look = self.cfg.look;
@@ -300,15 +358,22 @@ impl App {
                 )
             };
             let dt = ctx.input(|i| i.stable_dt);
+            let mouse = next.hover_pos().filter(|_| !next.dragged());
             if self.music.visual.show(
                 &p,
                 r,
                 (look, self.cfg.colours),
                 self.engine.as_ref(),
-                dt,
+                (dt, mouse),
                 ground,
             ) {
                 ctx.request_repaint();
+            }
+            let values = self.music.visual.measured();
+            if look.is_measure() && !values.is_empty() {
+                let up = if large { 50.0 } else { 0.0 };
+                let at = r.left_top() - Vec2::new(0.0, up);
+                science::paint_text(&p, at, r.width(), look.name(), values);
             }
             let scale: &[(f32, &str)] = &[
                 (50.0, "50"),
@@ -329,6 +394,20 @@ impl App {
             }
         } else {
             self.music.visual.clear();
+        }
+
+        if large {
+            let what = [title.as_str(), t.artist.as_str(), t.album.as_str()];
+            let what: Vec<&str> = what.into_iter().filter(|s| !s.is_empty()).collect();
+            let mut job = egui::text::LayoutJob::simple(
+                what.join("  \u{b7}  "),
+                FontId::proportional(15.0),
+                theme::TEXT,
+                top.width(),
+            );
+            job.wrap.max_rows = 1;
+            p.galley(top.left_top(), p.layout_job(job), theme::TEXT);
+            return;
         }
 
         // cover and text side by side, or below each other if there is no room
@@ -377,7 +456,7 @@ impl App {
         let space = if mini { 3.0 } else { 8.0 };
         let high: f32 = lines.iter().map(|g| g.size().y + space).sum::<f32>() - space;
         let long = lines.iter().map(|g| g.size().x).fold(0.0, f32::max);
-        let shown = side >= 40.0;
+        let covered = side >= 40.0;
         let (at, mut text) = if wide {
             let left = top.center().x - (side + gap + long) / 2.0;
             let c = Rect::from_min_size(
@@ -386,16 +465,16 @@ impl App {
             );
             (c, Pos2::new(c.right() + gap, top.center().y - high / 2.0))
         } else {
-            let all = high + if shown { side + gap * 0.6 } else { 0.0 };
+            let all = high + if covered { side + gap * 0.6 } else { 0.0 };
             let y = top.center().y - all / 2.0;
             let c = Rect::from_min_size(
                 Pos2::new(top.center().x - side.max(0.0) / 2.0, y),
                 Vec2::splat(side.max(0.0)),
             );
-            let below = if shown { c.bottom() + gap * 0.6 } else { y };
+            let below = if covered { c.bottom() + gap * 0.6 } else { y };
             (c, Pos2::new(top.center().x, below))
         };
-        if shown {
+        if covered {
             match cover {
                 Some(id) => {
                     let k = side / shape.x.max(shape.y);

@@ -133,6 +133,32 @@ fn spectrum_shows_the_tone() {
 }
 
 #[test]
+fn heard_sound_is_kept() {
+    with("tone.wav", |e| {
+        assert!(e.history(100).2.is_empty());
+        e.play();
+        until("playing", 5, || e.position() > 0.6);
+        let (id, a, s) = e.history(4096);
+        assert_eq!(s.len(), 4096);
+        e.pause();
+        std::thread::sleep(Duration::from_millis(150));
+        // the same while paused, however often it is asked
+        let (_, b, s) = e.history(4096);
+        assert!(b >= a && b - a < 9600, "{a} {b}");
+        std::thread::sleep(Duration::from_millis(150));
+        assert_eq!(e.history(4096), (id, b, s));
+        // and it goes on after the pause and after a jump
+        e.play();
+        until("on", 5, || e.history(1).1 > b + 9600);
+        e.seek(0.2);
+        let (_, c, _) = e.history(1);
+        until("again", 5, || e.history(1).1 > c + 9600);
+        let (same, _, s) = e.history(4096);
+        assert_eq!((same, s.len()), (id, 4096));
+    });
+}
+
+#[test]
 fn broken_files_fail() {
     let p = std::env::temp_dir().join(format!("playcraft-broken-{}.mp3", std::process::id()));
     std::fs::write(&p, "this is not music").unwrap();

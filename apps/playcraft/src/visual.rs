@@ -1,5 +1,6 @@
 //! The moving pictures under a song. All show the sound that is heard right now.
 
+use crate::science::Science;
 use crate::theme;
 use eframe::egui::{self, epaint, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2};
 use pc_core::colours::Colours;
@@ -26,7 +27,7 @@ const BANDS: usize = 30;
 /// How long a dot of the stage leaves a trace, and how often it is set.
 const TRACE: f32 = 0.9;
 const TRACE_STEP: f32 = 0.045;
-const LIGHT: Color32 = Color32::from_rgb(240, 255, 251);
+pub const LIGHT: Color32 = Color32::from_rgb(240, 255, 251);
 
 /// Levels per pitch now. Nothing while nothing plays.
 fn heard(engine: Option<&Engine>, n: usize) -> Vec<f32> {
@@ -67,7 +68,7 @@ pub fn paint_bars(p: &egui::Painter, r: Rect, bars: &[f32], gap: f32) {
 }
 
 /// A thin line with soft edges as part of a mesh, so later fields can hide it.
-fn thread(m: &mut epaint::Mesh, a: (Pos2, Color32), b: (Pos2, Color32)) {
+pub fn thread(m: &mut epaint::Mesh, a: (Pos2, Color32), b: (Pos2, Color32)) {
     let across = (b.0 - a.0).normalized().rot90() * 1.1;
     let base = m.vertices.len() as u32;
     for (q, c) in [a, b] {
@@ -81,8 +82,8 @@ fn thread(m: &mut epaint::Mesh, a: (Pos2, Color32), b: (Pos2, Color32)) {
     }
 }
 
-fn word(p: &egui::Painter, at: Pos2, side: Align2, text: &str) {
-    p.text(at, side, text, FontId::proportional(12.0), theme::MUTED);
+pub fn word(p: &egui::Painter, at: Pos2, side: Align2, text: &str) -> Rect {
+    p.text(at, side, text, FontId::proportional(12.0), theme::MUTED)
 }
 
 /// Dark to light for levels from 0 to 1.
@@ -95,7 +96,7 @@ fn tint(t: f32) -> Color32 {
 }
 
 /// A point of a net, how near it is and how loud.
-type Knot = (Pos2, f32, f32);
+pub type Knot = (Pos2, f32, f32);
 
 #[derive(Default)]
 pub struct Visual {
@@ -112,25 +113,71 @@ pub struct Visual {
     places: Vec<Source>,
     /// Earlier places of the stage: point, level, age.
     traces: VecDeque<(Vec2, f32, f32)>,
-    /// How far the user has turned the looks in 3D: sideways and tipped.
+    /// How the user has turned and zoomed each of the looks in 3D.
+    views: [Stand; Look::ALL.len()],
+    /// The one of the look on the screen.
     turn: Vec2,
+    science: Science,
+}
+
+/// Turned sideways and tipped, zoomed, moved on the screen.
+#[derive(Clone, Copy)]
+struct Stand {
+    turn: Vec2,
+    zoom: f32,
+    shift: Vec2,
+}
+
+impl Default for Stand {
+    fn default() -> Stand {
+        Stand {
+            turn: Vec2::ZERO,
+            zoom: 1.0,
+            shift: Vec2::ZERO,
+        }
+    }
 }
 
 impl Visual {
     pub fn clear(&mut self) {
-        let (look, turn) = (self.look, self.turn);
-        *self = Visual::default();
-        (self.look, self.turn) = (look, turn);
+        *self = Visual {
+            look: self.look,
+            views: self.views,
+            science: std::mem::take(&mut self.science),
+            ..Visual::default()
+        };
     }
 
     /// Pulling with the mouse turns the looks in 3D.
-    pub fn pull(&mut self, by: Vec2) {
-        self.turn.x = (self.turn.x + by.x * 0.008).rem_euclid(TAU);
-        self.turn.y = (self.turn.y + by.y * 0.006).clamp(-0.45, 0.8);
+    pub fn pull(&mut self, look: Look, by: Vec2) {
+        let turn = &mut self.views[look as usize].turn;
+        turn.x = (turn.x + by.x * 0.008).rem_euclid(TAU);
+        turn.y = (turn.y + by.y * 0.006).clamp(-0.6, 1.1);
+    }
+
+    /// Ctrl and the wheel zoom at the mouse.
+    pub fn zoom(&mut self, look: Look, r: Rect, notches: f32, mouse: Pos2) {
+        let v = &mut self.views[look as usize];
+        let zoom = (v.zoom * 1.15f32.powf(notches)).clamp(1.0, 8.0);
+        let from = mouse - r.center();
+        v.shift = from - (from - v.shift) * (zoom / v.zoom);
+        v.zoom = zoom;
+        // the picture never leaves its place
+        let most = r.size() * (zoom - 1.0) / 2.0;
+        v.shift = v.shift.clamp(-most, most);
+    }
+
+    pub fn reset(&mut self, look: Look) {
+        self.views[look as usize] = Stand::default();
     }
 
     pub fn is_3d(look: Look) -> bool {
-        matches!(look, Look::Head | Look::Terrain)
+        matches!(look, Look::Head | Look::Terrain) || look.is_measure()
+    }
+
+    /// The values of a measurement in words.
+    pub fn measured(&self) -> &str {
+        &self.science.text
     }
 
     #[cfg(feature = "uitest")]
@@ -145,7 +192,7 @@ impl Visual {
 
     /// These need more height than a spectrum.
     pub fn is_tall(look: Look) -> bool {
-        matches!(look, Look::Head | Look::Circle | Look::Terrain)
+        matches!(look, Look::Circle) || Visual::is_3d(look)
     }
 
     /// Draws one look and moves it on by `dt` seconds. `ground` is the colour behind
@@ -156,7 +203,7 @@ impl Visual {
         r: Rect,
         (look, colours): (Look, Colours),
         engine: Option<&Engine>,
-        dt: f32,
+        (dt, mouse): (f32, Option<Pos2>),
         ground: impl Fn(f32) -> Color32,
     ) -> bool {
         let dt = dt.min(0.1);
@@ -164,6 +211,17 @@ impl Visual {
             self.clear();
             self.look = look;
         }
+        let place = r;
+        let stand = self.views[look as usize];
+        self.turn = stand.turn;
+        let r = Rect::from_center_size(r.center() + stand.shift, r.size() * stand.zoom);
+        let near;
+        let p = if stand.zoom > 1.0 {
+            near = p.with_clip_rect(place.expand2(Vec2::new(20.0, 12.0)));
+            &near
+        } else {
+            p
+        };
         match look {
             Look::Bars => {
                 let n = if r.width() > 700.0 { 80 } else { 40 };
@@ -192,6 +250,12 @@ impl Visual {
             Look::Stage => {
                 let moves = self.listen(engine, dt);
                 self.stage(p, r, dt) || moves
+            }
+            _ => {
+                let s = &mut self.science;
+                s.show(p, r, (look, colours), engine, self.turn, mouse);
+                // stands still as soon as the music does
+                false
             }
         }
     }
@@ -246,7 +310,7 @@ impl Visual {
         let size = r.height().min(r.width()) * 0.29;
         let middle = r.center() + Vec2::new(0.0, r.height() * 0.05);
         let (ys, yc) = ((self.phase * 0.35).sin() * 0.45 - self.turn.x).sin_cos();
-        let (ps, pc) = (0.5 + self.turn.y).sin_cos();
+        let (ps, pc) = (0.5 + self.turn.y).clamp(-0.4, 1.5).sin_cos();
         // x right, y up, z to the front; gives the point and how near it is
         let see = |v: [f32; 3]| {
             let (x, d) = (v[0] * yc + v[2] * ys, v[0] * ys - v[2] * yc);
@@ -566,7 +630,7 @@ impl Visual {
         let half = (r.width() / r.height() * 0.5).clamp(1.0, 2.4);
         const TOP: f32 = 0.75;
         let (ys, yc) = (0.25 - self.turn.x).sin_cos();
-        let (ps, pc) = (0.6 + self.turn.y).sin_cos();
+        let (ps, pc) = (0.6 + self.turn.y).clamp(0.05, 1.5).sin_cos();
         // x right, y up, z towards the viewer; gives the point and how near it is
         let see = |x: f32, y: f32, z: f32| {
             let (x, z) = (x * yc + z * ys, z * yc - x * ys);
