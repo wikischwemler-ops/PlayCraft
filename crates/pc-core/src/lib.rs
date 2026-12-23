@@ -1,10 +1,12 @@
 //! Player logic without Windows or UI.
 
+pub mod colours;
 pub mod config;
 pub mod loudness;
 pub mod picture;
 pub mod playlist;
 pub mod sound;
+pub mod span;
 pub mod spectrum;
 pub mod subtitles;
 pub mod time;

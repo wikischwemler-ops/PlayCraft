@@ -45,6 +45,9 @@ Compared with the video part of the reference player, whose functions were taken
 | Every picture of a video measured: brightness, change, picture rate; a click goes there | Yes |
 | Spectrum at the current moment, 2048 to 32768 samples, strongest tone and note | Yes, tested with tones |
 | Spectrogram, loudness and peaks of a whole track; a click goes there | Yes, compared with FFmpeg |
+| Zoom in the graphs over time, in time and frequency; the view follows the playback | Yes |
+| Zoomed spectrogram measured again as fine as the screen, with 2048 to 32768 samples | Yes, tested with tones |
+| Three colour scales for the spectrogram, with a scale in dBFS | Yes |
 | Export of each page as CSV | Yes, the save dialog itself was not checked by hand |
 | HDR videos | Built, stored values only, not compared |
 | Sound with six channels (5.1) | Yes, compared with FFmpeg |
@@ -85,6 +88,7 @@ Compared with the video part of the reference player, whose functions were taken
 | --- | --- |
 | Open files and folders, drag and drop | Yes from Explorer or a command, dialogs and dropping built |
 | Playlist: add, reorder, remove | Built |
+| Copy a file name with one click | Yes, the clipboard itself was not checked |
 | Save a playlist | No |
 | Open a web address | No |
 | Library that watches folders | No (played folders are remembered) |

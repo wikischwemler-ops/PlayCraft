@@ -36,6 +36,14 @@ Rate and channels stay as in the file.
 | RMS | over all channels; a sine at full scale has -3.0 dBFS |
 | Correlation | of left and right, 1 same, 0 unrelated, -1 opposite |
 
+### Zoom
+
+In *Sound over time* and *Video over time* the wheel zooms at the mouse, dragging moves the view and a double-click shows everything again; + and - do the same. Shift and the wheel zoom into the frequencies of the spectrogram. While playing, the view goes on when the playback leaves it.
+
+For the whole track, the spectrogram has up to 1200 columns. A zoomed part of up to 400 seconds is measured again from the file, with one column for every pixel. Columns wider than half a transform are the mean of overlapping transforms, narrower ones have one transform each around their middle. More samples per transform tell closer tones apart, fewer show faster changes: 4096 samples at 48 kHz are 85 ms and steps of 11.7 Hz, so closer than that the picture gets smoother but shows nothing new.
+
+The colours go from -100 to -10 dBFS and get lighter all the way, so they also work without telling hues apart. The number under the mouse is the measured level.
+
 ## How it was checked
 
 Against FFmpeg (`ebur128`, `astats`, `signalstats`), with songs and test clips made for this project:

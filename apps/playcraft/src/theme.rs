@@ -129,6 +129,7 @@ pub enum Icon {
     Equalizer,
     Plus,
     Chart,
+    Copy,
 }
 
 /// Paints an icon into a square of 24 x 24 units around `c`.
@@ -291,6 +292,16 @@ pub fn paint(p: &egui::Painter, icon: Icon, c: Pos2, size: f32, col: Color32) {
                 line(&[(x, 4.0), (x, 20.0)]);
                 p.circle_filled(at(x, y), 2.7 * k, col);
             }
+        }
+        Icon::Copy => {
+            closed(&[(8.5, 8.5), (20.0, 8.5), (20.0, 21.0), (8.5, 21.0)]);
+            line(&[
+                (5.5, 15.5),
+                (4.0, 15.5),
+                (4.0, 3.0),
+                (15.5, 3.0),
+                (15.5, 5.5),
+            ]);
         }
         Icon::Folder => closed(&[
             (3.0, 5.5),

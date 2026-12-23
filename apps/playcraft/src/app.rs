@@ -1638,6 +1638,12 @@ fn files_of(dir: &Path, kind: Kind) -> std::io::Result<Vec<PathBuf>> {
 
 /// Turns of the wheel in this update, in notches, and whether Ctrl was held.
 fn wheel_notches(ctx: &egui::Context) -> Vec<(f32, bool)> {
+    let turns = wheel_turns(ctx).into_iter();
+    turns.map(|(n, m)| (n, m.ctrl)).collect()
+}
+
+/// Turns of the wheel in this update, in notches, and the keys held with them.
+pub fn wheel_turns(ctx: &egui::Context) -> Vec<(f32, egui::Modifiers)> {
     ctx.input(|i| {
         i.events
             .iter()
@@ -1652,7 +1658,7 @@ fn wheel_notches(ctx: &egui::Context) -> Vec<(f32, bool)> {
                         egui::MouseWheelUnit::Point => delta.y / 50.0,
                         egui::MouseWheelUnit::Page => delta.y * 3.0,
                     };
-                    Some((notches, modifiers.ctrl || i.modifiers.ctrl))
+                    Some((notches, *modifiers | i.modifiers))
                 }
                 _ => None,
             })

@@ -127,6 +127,35 @@ impl Scan for SoundScan {
     }
 }
 
+/// Steps of a transform that belong to each row between two frequencies.
+fn steps_of_rows((low, high): (f32, f32), size: usize, rate: f64) -> Vec<Option<(usize, usize)>> {
+    let edge = |i: usize| {
+        let hz = low * (high / low).powf(i as f32 / ROWS as f32);
+        (f64::from(hz) * size as f64 / rate).round() as usize
+    };
+    let last = size / 2;
+    (0..ROWS)
+        .map(|i| {
+            let a = edge(i);
+            (a <= last).then(|| (a, edge(i + 1).clamp(a + 1, last + 1)))
+        })
+        .collect()
+}
+
+/// Adds the strongest step of each row.
+fn add_rows(sum: &mut [f32], rows: &[Option<(usize, usize)>], power: &[f32]) {
+    for (s, r) in sum.iter_mut().zip(rows) {
+        if let Some((a, z)) = *r {
+            *s += power[a..z].iter().fold(0.0f32, |m, v| m.max(*v));
+        }
+    }
+}
+
+/// Power as a level of the spectrogram.
+fn level(power: f32) -> u8 {
+    ((1.0 - power_db(power) / FLOOR).clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
 /// Loudness and spectrogram of a sound track, the first one without `track`.
 pub fn scan_sound(path: &Path, track: Option<u32>, wake: Wake) -> Job<SoundScan> {
     let path = path.to_path_buf();
@@ -145,18 +174,7 @@ fn sound(path: &Path, track: Option<u32>, run: &Run<SoundScan>) -> Result<()> {
         (s.codec, s.column_seconds) = (r.codec.clone(), column);
     }
     let analyser = Analyser::new(SCAN_SIZE);
-    // steps of the transform that belong to each row
-    let edge = |i: usize| {
-        let hz = LOWEST * (HIGHEST / LOWEST).powf(i as f32 / ROWS as f32);
-        f64::from(hz) * SCAN_SIZE as f64 / rate
-    };
-    let last = SCAN_SIZE / 2;
-    let rows: Vec<Option<(usize, usize)>> = (0..ROWS)
-        .map(|i| {
-            let a = edge(i).round() as usize;
-            (a <= last).then(|| (a, (edge(i + 1).round() as usize).clamp(a + 1, last + 1)))
-        })
-        .collect();
+    let rows = steps_of_rows((LOWEST, HIGHEST), SCAN_SIZE, rate);
     let mut meter = Meter::new(r.rate, n);
     let mut kept: Vec<f32> = Vec::new();
     // transforms done, and the sum for the column being filled
@@ -167,10 +185,7 @@ fn sound(path: &Path, track: Option<u32>, run: &Run<SoundScan>) -> Result<()> {
         let k = 1.0 / (*in_sum).max(1) as f32;
         *in_sum = 0;
         sum.iter_mut()
-            .map(|v| {
-                let d = power_db(std::mem::take(v) * k);
-                ((1.0 - d / FLOOR).clamp(0.0, 1.0) * 255.0).round() as u8
-            })
+            .map(|v| level(std::mem::take(v) * k))
             .collect()
     };
     while let Some((_, block)) = r.next()? {
@@ -189,11 +204,7 @@ fn sound(path: &Path, track: Option<u32>, run: &Run<SoundScan>) -> Result<()> {
                 finished += 1;
             }
             let p = analyser.power(&kept[used..], n);
-            for (s, r) in sum.iter_mut().zip(&rows) {
-                if let Some((a, z)) = *r {
-                    *s += p[a..z].iter().fold(0.0f32, |m, v| m.max(*v));
-                }
-            }
+            add_rows(&mut sum, &rows, &p);
             in_sum += 1;
             at += 1;
             used += hop * n;
@@ -327,6 +338,18 @@ impl<Q: Send + 'static, A: Send + Sync + 'static> Newest<Q, A> {
         wake: Wake,
         start: impl FnOnce() -> W + Send + 'static,
     ) -> Newest<Q, A> {
+        Newest::patient(wake, move || {
+            let mut work = start();
+            move |q, _: &dyn Fn() -> bool| work(q)
+        })
+    }
+
+    /// For long work: it also gets a function that tells whether the answer is no
+    /// longer wanted. Then it may give up, and the answer before stays.
+    fn patient<W: FnMut(Q, &dyn Fn() -> bool) -> Option<A>>(
+        wake: Wake,
+        start: impl FnOnce() -> W + Send + 'static,
+    ) -> Newest<Q, A> {
         let me = Newest {
             slot: Slot::default(),
             answer: Arc::default(),
@@ -347,7 +370,14 @@ impl<Q: Send + 'static, A: Send + Sync + 'static> Newest<Q, A> {
                     g = slot.1.wait(g).unwrap_or_else(|e| e.into_inner());
                 };
                 drop(g);
-                let a = work(q).map(Arc::new);
+                let old = || {
+                    let g = slot.0.lock().unwrap_or_else(|e| e.into_inner());
+                    g.1 || g.0.is_some()
+                };
+                let a = work(q, &old).map(Arc::new);
+                if a.is_none() && old() {
+                    continue;
+                }
                 *answer.lock().unwrap_or_else(|e| e.into_inner()) = a;
                 wake();
             }
@@ -433,14 +463,7 @@ impl SoundMeter {
     pub fn new(path: &Path, track: Option<u32>, wake: Wake) -> SoundMeter {
         let path = path.to_path_buf();
         SoundMeter(Newest::new(wake, move || {
-            let mut source = Source {
-                path,
-                track,
-                reader: None,
-                kept: VecDeque::new(),
-                start: 0,
-                ended: false,
-            };
+            let mut source = Source::new(path, track);
             let mut analyser = Analyser::new(SCAN_SIZE);
             move |(time, size)| {
                 if analyser.size() != size {
@@ -465,6 +488,69 @@ impl SoundMeter {
     }
 }
 
+/// A part of the spectrogram, asked for with its own fineness.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cut {
+    /// Seconds.
+    pub from: f64,
+    pub to: f64,
+    /// Hz.
+    pub low: f32,
+    pub high: f32,
+    pub columns: usize,
+    /// Samples per transform; a power of two.
+    pub size: usize,
+}
+
+/// `ROWS` levels per column as in [`SoundScan`], low notes first.
+pub struct Detail {
+    pub cut: Cut,
+    pub levels: Vec<u8>,
+}
+
+/// Measures parts of the spectrogram again, as fine as the screen can show them.
+pub struct DetailMeter(Newest<Cut, Detail>);
+
+impl DetailMeter {
+    pub fn new(path: &Path, track: Option<u32>, wake: Wake) -> DetailMeter {
+        let path = path.to_path_buf();
+        DetailMeter(Newest::patient(wake, move || {
+            let mut source = Source::new(path, track);
+            move |cut: Cut, old: &dyn Fn() -> bool| detail(&mut source, cut, old).ok().flatten()
+        }))
+    }
+    pub fn ask(&self, cut: Cut) {
+        self.0.ask(cut);
+    }
+    pub fn answer(&self) -> Option<Arc<Detail>> {
+        self.0.answer()
+    }
+}
+
+fn detail(source: &mut Source, cut: Cut, old: &dyn Fn() -> bool) -> Result<Option<Detail>> {
+    let rate = f64::from(source.reader()?.rate);
+    let analyser = Analyser::new(cut.size);
+    let rows = steps_of_rows((cut.low, cut.high), cut.size, rate);
+    let width = (cut.to - cut.from) / cut.columns.max(1) as f64;
+    // wide columns are the mean of transforms that overlap by half, as in the whole track
+    let share = (width * rate / (cut.size / 2) as f64).round().max(1.0) as usize;
+    let mut levels = Vec::with_capacity(cut.columns * ROWS);
+    let mut sum = vec![0f32; ROWS];
+    for c in 0..cut.columns {
+        if old() {
+            return Ok(None);
+        }
+        sum.fill(0.0);
+        for k in 0..share {
+            let t = cut.from + (c as f64 + (k as f64 + 0.5) / share as f64) * width;
+            let (s, _, n) = source.around(t, cut.size)?;
+            add_rows(&mut sum, &rows, &analyser.power(&s, n));
+        }
+        levels.extend(sum.iter().map(|v| level(v / share as f32)));
+    }
+    Ok(Some(Detail { cut, levels }))
+}
+
 /// The decoded sound around the last asked place.
 struct Source {
     path: PathBuf,
@@ -477,10 +563,29 @@ struct Source {
 }
 
 impl Source {
-    fn around(&mut self, time: f64, size: usize) -> Result<(Vec<f32>, u32, usize)> {
+    fn new(path: PathBuf, track: Option<u32>) -> Source {
+        Source {
+            path,
+            track,
+            reader: None,
+            kept: VecDeque::new(),
+            start: 0,
+            ended: false,
+        }
+    }
+
+    fn reader(&mut self) -> Result<&AudioReader> {
         if self.reader.is_none() {
             self.reader = Some(AudioReader::open_unchanged(&self.path, self.track)?);
         }
+        match &self.reader {
+            Some(r) => Ok(r),
+            None => anyhow::bail!("no sound"),
+        }
+    }
+
+    fn around(&mut self, time: f64, size: usize) -> Result<(Vec<f32>, u32, usize)> {
+        self.reader()?;
         let Some(r) = &self.reader else {
             anyhow::bail!("no sound")
         };

@@ -4,7 +4,7 @@ use crate::app::{App, Dialog};
 use crate::music::{animate, paint_bars};
 use crate::theme::{self, Icon};
 use crate::updater::{State as Update, VERSION};
-use eframe::egui::{self, popup, Align2, FontId, Pos2, Response, RichText, Sense, Ui, Vec2};
+use eframe::egui::{self, popup, Align2, FontId, Pos2, Rect, Response, RichText, Sense, Ui, Vec2};
 use pc_core::playlist::{file_name, is_audio, Kind};
 use pc_core::sound::{BANDS, MAX_GAIN, PRESETS};
 use pc_core::time::clock;
@@ -218,6 +218,7 @@ pub fn playlist(app: &mut App, ctx: &egui::Context) {
             let mut play = None;
             let mut remove = None;
             let mut shift = None;
+            let mut copy = None;
             ui.spacing_mut().item_spacing.y = 2.0;
             egui::ScrollArea::vertical()
                 .auto_shrink(false)
@@ -244,21 +245,37 @@ pub fn playlist(app: &mut App, ctx: &egui::Context) {
                             egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name)
                         });
                         let now = current == Some(i);
+                        // the column in front of the name copies it
+                        let front = Rect::from_min_size(r.min, Vec2::new(28.0, r.height()));
+                        let c = ui
+                            .interact(front, resp.id.with("copy"), Sense::click())
+                            .on_hover_text("Copy the file name");
+                        c.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::WidgetType::Button,
+                                true,
+                                format!("Copy the file name of {name}"),
+                            )
+                        });
+                        if c.clicked() {
+                            copy = Some(whole_name(path));
+                        }
+                        let hovered = resp.hovered() || c.hovered();
                         if now {
                             ui.painter().rect_filled(r, 6.0, theme::DEEP);
-                        } else if resp.hovered() {
+                        } else if hovered {
                             ui.painter().rect_filled(r, 6.0, theme::RAISED);
                         }
                         let col = if now { theme::ACCENT } else { theme::TEXT };
-                        if now {
-                            theme::paint(
-                                ui.painter(),
-                                Icon::Play,
-                                r.left_center() + Vec2::new(14.0, 0.0),
-                                12.0,
-                                col,
-                            );
-                        }
+                        // the mark of the playing file makes room under the mouse
+                        let (icon, size, tint) = if now && !hovered {
+                            (Icon::Play, 12.0, col)
+                        } else if c.hovered() {
+                            (Icon::Copy, 15.0, theme::ACCENT)
+                        } else {
+                            (Icon::Copy, 15.0, theme::MUTED)
+                        };
+                        theme::paint(ui.painter(), icon, front.center(), size, tint);
                         let mut room = r.shrink2(Vec2::new(6.0, 0.0));
                         if length > 0.0 {
                             let t = ui.painter().text(
@@ -300,6 +317,10 @@ pub fn playlist(app: &mut App, ctx: &egui::Context) {
                                 shift = Some((i, i + 1));
                                 ui.close_menu();
                             }
+                            if ui.button("Copy file name").clicked() {
+                                copy = Some(whole_name(path));
+                                ui.close_menu();
+                            }
                             if ui.button("Show in folder").clicked() {
                                 crate::platform::show_in_folder(path);
                                 ui.close_menu();
@@ -315,6 +336,10 @@ pub fn playlist(app: &mut App, ctx: &egui::Context) {
                         });
                     }
                 });
+            if let Some(name) = copy {
+                app.note("File name copied");
+                ctx.copy_text(name);
+            }
             if let Some((a, b)) = shift {
                 app.list.move_item(a, b);
             }
@@ -327,6 +352,12 @@ pub fn playlist(app: &mut App, ctx: &egui::Context) {
                 app.open_current(ctx, true);
             }
         });
+}
+
+/// File name with its ending.
+fn whole_name(p: &Path) -> String {
+    p.file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
 }
 
 /// `3:05`, and `1:02:03` from an hour on.
@@ -829,6 +860,11 @@ fn shortcuts(ui: &mut Ui) {
             "full screen / mini player / playlist",
         ),
         ("A", "analysis: measured values and graphs"),
+        (
+            "Wheel over graphs of time",
+            "zoom in time; with Shift in the frequencies",
+        ),
+        ("Drag, double-click there", "move, whole length again"),
         ("Ctrl+O / Ctrl+Shift+O", "open files / play a folder"),
     ]
     .map(|(a, b)| (a, b.to_string()));

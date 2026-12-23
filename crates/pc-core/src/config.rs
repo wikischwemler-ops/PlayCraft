@@ -1,5 +1,6 @@
 //! Settings and recent files, stored as JSON in the user's profile.
 
+use crate::colours::Colours;
 use crate::playlist::{Kind, Repeat};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -20,6 +21,8 @@ pub struct Config {
     /// Wheel away from you goes forward.
     pub wheel_reversed: bool,
     pub check_updates: bool,
+    /// Of the spectrogram.
+    pub colours: Colours,
     pub recent_files: Vec<PathBuf>,
     /// Folders the user played or added, newest first; they stay until removed by
     /// hand. A folder with both kinds can be in both lists.
@@ -43,6 +46,7 @@ impl Default for Config {
             hardware: true,
             wheel_reversed: false,
             check_updates: true,
+            colours: Colours::default(),
             recent_files: Vec::new(),
             music_folders: Vec::new(),
             video_folders: Vec::new(),

@@ -1,18 +1,20 @@
 //! The panel with measured values and graphs of the current file, and their export
 //! as a table.
 
-use crate::app::{App, Mode};
+use crate::app::{wheel_turns, App, Mode};
 use crate::theme;
 use eframe::egui::{
     self, Align2, Color32, ColorImage, FontId, Pos2, Rect, RichText, Sense, Stroke, TextureHandle,
     Ui, Vec2,
 };
+use pc_core::colours::Colours;
 use pc_core::picture::Graph;
+use pc_core::span::{round_steps, Span};
 use pc_core::spectrum::{note, power_db, strongest};
 use pc_core::time::{clock, clock_ms};
 use pc_media::analysis::{
-    scan_sound, scan_video, Job, PictureMeter, SoundMeter, SoundScan, VideoScan, FLOOR, HIGHEST,
-    LOWEST, ROWS,
+    scan_sound, scan_video, Cut, Detail, DetailMeter, Job, PictureMeter, SoundMeter, SoundScan,
+    VideoScan, FLOOR, HIGHEST, LOWEST, ROWS,
 };
 use pc_media::reader::{Format, Frame, Matrix, Transfer, TICKS};
 use std::fmt::Write;
@@ -29,6 +31,17 @@ const BELOW: f32 = 18.0;
 /// Lowest height of the panel, and the size a small window gets when it opens.
 const LEAST: f32 = 150.0;
 const WINDOW: Vec2 = Vec2::new(620.0, 560.0);
+/// Closest zoom: seconds, and share of the ten octaves of the spectrogram.
+const LEAST_TIME: f64 = 0.2;
+const LEAST_PITCH: f64 = 0.05;
+const ALL_PITCH: Span = Span { from: 0.0, to: 1.0 };
+/// Longest part of the spectrogram in seconds that is measured again when zoomed.
+const LONGEST_CUT: f64 = 400.0;
+/// Ends of the colour scale in dB.
+const DARK: f32 = -100.0;
+const BRIGHT: f32 = -10.0;
+/// Room for the colour scale right of the spectrogram.
+const SCALE: f32 = 46.0;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Tab {
@@ -51,7 +64,21 @@ pub struct Analysis {
     /// What was asked last: picture and whether the one before was there; moment.
     asked_picture: Option<(i64, bool, Instant)>,
     asked_moment: Option<(f64, usize, Instant)>,
-    spectrogram: Option<(usize, TextureHandle)>,
+    spectrogram: Option<(usize, Colours, TextureHandle)>,
+    /// Zoomed part of the graphs over time in seconds, `None` for all.
+    time: Option<Span>,
+    /// Zoomed part of the spectrogram from 0 (lowest) to 1 (highest), `None` for all.
+    pitch: Option<Span>,
+    /// Length of the graphs over time, and where the playback was when they were drawn.
+    length: f64,
+    last: f64,
+    /// Where the playback was before the last click into a graph.
+    left_at: f64,
+    /// Samples per transform of the zoomed spectrogram.
+    cut_size: usize,
+    detail: Option<DetailMeter>,
+    asked_cut: Option<Cut>,
+    detail_image: Option<(Arc<Detail>, Colours, TextureHandle)>,
     scopes: Option<(i64, TextureHandle, TextureHandle)>,
     /// Pixel of the picture under the mouse.
     pub pixel: Option<(usize, usize)>,
@@ -71,6 +98,15 @@ impl Analysis {
             asked_picture: None,
             asked_moment: None,
             spectrogram: None,
+            time: None,
+            pitch: None,
+            length: 0.0,
+            last: 0.0,
+            left_at: 0.0,
+            cut_size: 4096,
+            detail: None,
+            asked_cut: None,
+            detail_image: None,
             scopes: None,
             pixel: None,
         }
@@ -81,6 +117,7 @@ impl Analysis {
             open: self.open,
             tab: self.tab,
             size: self.size,
+            cut_size: self.cut_size,
             of,
             ..Analysis::new()
         };
@@ -126,6 +163,10 @@ impl Analysis {
             );
         }
         let _ = write!(o, "pixel={:?}", self.pixel);
+        let _ = write!(o, " time={:.3?} pitch={:.3?}", self.time, self.pitch);
+        if let Some(d) = self.detail.as_ref().and_then(|d| d.answer()) {
+            let _ = write!(o, " detail={:.3?}", d.cut);
+        }
         o
     }
 }
@@ -148,6 +189,165 @@ struct Axes {
     x: (f64, f64),
     y: (f64, f64),
     log: bool,
+}
+
+/// What a graph over time can do besides showing: zoom and move.
+#[derive(Clone, Copy)]
+struct Zoom {
+    all: Span,
+    time: Option<Span>,
+    pitch: Option<Span>,
+    /// Double-clicked: the jump of the first click is taken back.
+    back: bool,
+}
+
+impl Zoom {
+    fn new(length: f64, time: Option<Span>, pitch: Option<Span>) -> Zoom {
+        Zoom {
+            all: Span::new(0.0, length),
+            time,
+            pitch,
+            back: false,
+        }
+    }
+
+    /// Where to go after the clicks in all graphs of a page.
+    fn target(&self, clicked: Option<f64>, now: f64, left_at: &mut f64) -> Option<f64> {
+        if self.back {
+            return Some(*left_at);
+        }
+        if clicked.is_some() {
+            *left_at = now;
+        }
+        clicked
+    }
+    fn time(&self) -> Span {
+        self.time.unwrap_or(self.all)
+    }
+    fn pitch(&self) -> Span {
+        self.pitch.unwrap_or(ALL_PITCH)
+    }
+    fn set_time(&mut self, s: Span) {
+        self.time = (s.len() < self.all.len() * 0.9999).then_some(s);
+    }
+    fn set_pitch(&mut self, s: Span) {
+        self.pitch = (s.len() < 0.9999).then_some(s);
+    }
+
+    /// Wheel, dragging and double-click over a graph; `pitch` for the spectrogram.
+    fn touch(&mut self, ui: &Ui, a: &Axes, resp: &egui::Response, pitch: bool) {
+        if let Some(m) = resp.hover_pos() {
+            for (n, keys) in wheel_turns(ui.ctx()) {
+                let factor = f64::from(1.25f32.powf(n));
+                if pitch && keys.shift {
+                    let s = self.pitch().zoom(factor, a.up(m.y), ALL_PITCH, LEAST_PITCH);
+                    self.set_pitch(s);
+                } else {
+                    let s = self.time().zoom(factor, a.at(m.x), self.all, LEAST_TIME);
+                    self.set_time(s);
+                }
+                ui.ctx().request_repaint();
+            }
+            if resp.dragged() || self.time.is_some() || self.pitch.is_some() {
+                ui.ctx().set_cursor_icon(if resp.dragged() {
+                    egui::CursorIcon::Grabbing
+                } else {
+                    egui::CursorIcon::Crosshair
+                });
+            }
+        }
+        let d = resp.drag_delta();
+        if d != Vec2::ZERO {
+            let t = self.time();
+            self.set_time(t.shift(-f64::from(d.x / a.r.width()) * t.len(), self.all));
+            if pitch {
+                let y = self.pitch();
+                self.set_pitch(y.shift(f64::from(d.y / a.r.height()) * y.len(), ALL_PITCH));
+            }
+            ui.ctx().request_repaint();
+        }
+        if resp.double_clicked() {
+            (self.time, self.pitch) = (None, None);
+            self.back = true;
+        }
+    }
+}
+
+/// Frequency at a height of the spectrogram from 0 to 1, and back.
+fn hz_at(y: f64) -> f64 {
+    f64::from(LOWEST) * f64::from(HIGHEST / LOWEST).powf(y)
+}
+fn height_of(hz: f64) -> f64 {
+    (hz / f64::from(LOWEST)).ln() / f64::from(HIGHEST / LOWEST).ln()
+}
+
+/// Colours for the 256 levels of a spectrogram.
+fn level_colours(c: Colours) -> Vec<Color32> {
+    (0..=255)
+        .map(|v| {
+            let db = FLOOR * (1.0 - v as f32 / 255.0);
+            let [r, g, b] = c.at((db - DARK) / (BRIGHT - DARK));
+            Color32::from_rgb(r, g, b)
+        })
+        .collect()
+}
+
+/// The colour scale with its levels, right of a graph.
+fn colour_scale(p: &egui::Painter, r: Rect, c: Colours) {
+    let bar = Rect::from_min_max(
+        Pos2::new(r.right() + 8.0, r.top()),
+        Pos2::new(r.right() + 18.0, r.bottom()),
+    );
+    let mut mesh = egui::Mesh::default();
+    let steps = 48;
+    for i in 0..=steps {
+        let t = i as f32 / steps as f32;
+        let [cr, cg, cb] = c.at(t);
+        let y = bar.bottom() - bar.height() * t;
+        for x in [bar.left(), bar.right()] {
+            mesh.colored_vertex(Pos2::new(x, y), Color32::from_rgb(cr, cg, cb));
+        }
+        if i > 0 {
+            let k = i * 2;
+            mesh.add_triangle(k - 2, k - 1, k);
+            mesh.add_triangle(k - 1, k, k + 1);
+        }
+    }
+    p.add(mesh);
+    let marks: &[f32] = if bar.height() < 70.0 {
+        &[DARK, BRIGHT]
+    } else {
+        &[DARK, -70.0, -40.0, BRIGHT]
+    };
+    for db in marks {
+        let y = bar.bottom() - bar.height() * (db - DARK) / (BRIGHT - DARK);
+        p.text(
+            Pos2::new(
+                bar.right() + 4.0,
+                y.clamp(bar.top() + 6.0, bar.bottom() - 6.0),
+            ),
+            Align2::LEFT_CENTER,
+            format!("{db:.0}"),
+            FontId::proportional(12.0),
+            theme::MUTED,
+        );
+    }
+    p.text(
+        Pos2::new(r.right() + 8.0, r.top() - 19.0),
+        Align2::LEFT_TOP,
+        "dBFS",
+        FontId::proportional(12.0),
+        theme::MUTED,
+    );
+}
+
+/// 1500 as 1.5k.
+fn hz_label(hz: f64) -> String {
+    if hz >= 999.5 {
+        format!("{}k", hz.round() / 1000.0)
+    } else {
+        format!("{hz:.0}")
+    }
 }
 
 impl Axes {
@@ -195,6 +395,56 @@ impl Axes {
         }
     }
 
+    /// Value of the upright scale at a place on the screen.
+    fn up(&self, y: f32) -> f64 {
+        let t = f64::from(((self.r.bottom() - y) / self.r.height()).clamp(0.0, 1.0));
+        self.y.0 + (self.y.1 - self.y.0) * t
+    }
+
+    /// The part of an image that lies in view, if it covers `x` and `y` of the scales.
+    fn image(&self, p: &egui::Painter, t: &TextureHandle, x: (f64, f64), y: (f64, f64)) {
+        let (x0, x1) = (x.0.max(self.x.0), x.1.min(self.x.1));
+        let (y0, y1) = (y.0.max(self.y.0), y.1.min(self.y.1));
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
+        let u = |v: f64| ((v - x.0) / (x.1 - x.0)) as f32;
+        let v = |v: f64| (1.0 - (v - y.0) / (y.1 - y.0)) as f32;
+        p.image(
+            t.id(),
+            Rect::from_min_max(
+                Pos2::new(self.px(x0), self.py(y1)),
+                Pos2::new(self.px(x1), self.py(y0)),
+            ),
+            Rect::from_min_max(Pos2::new(u(x0), v(y1)), Pos2::new(u(x1), v(y0))),
+            Color32::WHITE,
+        );
+    }
+
+    /// Labels of the spectrogram, more of them the closer it is.
+    fn pitches(&self, p: &egui::Painter) {
+        let (low, high) = (hz_at(self.y.0), hz_at(self.y.1));
+        let h = f64::from(self.r.height());
+        let decade = h / (high / low).log10();
+        let marks = if high / low < 8.0 {
+            round_steps(Span::new(low, high), (h / 22.0) as usize, 1.0)
+        } else {
+            let steps: &[f64] = if decade > 60.0 {
+                &[1.0, 2.0, 5.0]
+            } else {
+                &[1.0]
+            };
+            [10.0, 100.0, 1e3, 1e4]
+                .iter()
+                .flat_map(|d| steps.iter().map(move |s| s * d))
+                .filter(|hz| (low..=high).contains(hz))
+                .collect()
+        };
+        for hz in marks {
+            self.row(p, height_of(hz), &hz_label(hz));
+        }
+    }
+
     fn row(&self, p: &egui::Painter, y: f64, label: &str) {
         let at = self.py(y);
         p.hline(self.r.x_range(), at, Stroke::new(1.0_f32, GRID));
@@ -226,21 +476,36 @@ impl Axes {
         let (a, b) = self.x;
         let room = (b - a) / f64::from(self.r.width() / 80.0);
         let step = [
-            1.0, 2.0, 5.0, 10.0, 20.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1200.0,
+            0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 30.0, 60.0, 120.0, 300.0,
+            600.0, 1200.0,
         ]
         .into_iter()
         .find(|s| *s >= room)
         .unwrap_or(3600.0);
-        let mut t = (a / step).ceil() * step;
-        while t <= b {
-            let s = t.round() as u64;
-            let label = if b >= 3600.0 {
+        let digits = match step {
+            0.0..0.1 => 2,
+            0.1..1.0 => 1,
+            _ => 0,
+        };
+        for i in (a / step).ceil() as i64..=(b / step).floor() as i64 {
+            let t = i as f64 * step;
+            let label = if digits > 0 {
+                // rounded first, so 59.999 does not become 0:60
+                let units = 10i64.pow(digits);
+                let n = (t * units as f64).round() as i64;
+                let (s, part) = (n / units, n % units);
+                let part = format!("{part:0w$}", w = digits as usize);
+                match s / 3600 {
+                    0 => format!("{}:{:02}.{part}", s / 60, s % 60),
+                    h => format!("{h}:{:02}:{:02}.{part}", s / 60 % 60, s % 60),
+                }
+            } else if b >= 3600.0 {
                 clock(t)
             } else {
+                let s = t.round() as u64;
                 format!("{}:{:02}", s / 60, s % 60)
             };
             self.column(p, t, &label, line);
-            t += step;
         }
     }
 
@@ -279,7 +544,21 @@ impl Axes {
                 points.push(Pos2::new(x, b));
             }
         };
-        for (x, y) in values {
+        // of the values outside only the nearest on each side, for the line to the edge
+        let mut before = None;
+        let mut ended = false;
+        let shown = values.flat_map(|(x, y)| {
+            if ended {
+                return [None, None];
+            }
+            if x < self.x.0 {
+                before = Some((x, y));
+                return [None, None];
+            }
+            ended = x > self.x.1;
+            [before.take(), Some((x, y))]
+        });
+        for (x, y) in shown.flatten() {
             let (x, y) = (self.px(x).round() as i32, self.py(y));
             match &mut now {
                 Some(n) if n.0 == x => {
@@ -322,6 +601,9 @@ impl Axes {
     }
 
     fn playhead(&self, p: &egui::Painter, t: f64) {
+        if !(self.x.0..=self.x.1).contains(&t) {
+            return;
+        }
         p.vline(
             self.px(t),
             self.r.y_range(),
@@ -332,13 +614,22 @@ impl Axes {
     /// Cross under the mouse with a text; gives back a clicked place.
     fn hover(&self, ui: &Ui, id: &str, text: impl FnOnce(f64, f64) -> String) -> Option<f64> {
         let resp = ui.interact(self.r, ui.id().with(id), Sense::click());
+        self.point(ui, &resp, text)
+    }
+
+    /// The same for a graph that is already in use.
+    fn point(
+        &self,
+        ui: &Ui,
+        resp: &egui::Response,
+        text: impl FnOnce(f64, f64) -> String,
+    ) -> Option<f64> {
         let at = resp.hover_pos()?;
         let p = ui.painter();
         let thin = Stroke::new(1.0_f32, theme::MUTED);
         p.vline(at.x, self.r.y_range(), thin);
         let x = self.at(at.x);
-        let up = f64::from((self.r.bottom() - at.y) / self.r.height());
-        let t = text(x, self.y.0 + (self.y.1 - self.y.0) * up);
+        let t = text(x, self.up(at.y));
         let right = at.x > self.r.center().x;
         let place = Pos2::new(
             at.x + if right { -10.0 } else { 10.0 },
@@ -350,7 +641,8 @@ impl Axes {
             Align2::LEFT_CENTER
         };
         tag(p, place, align, &t);
-        resp.clicked().then_some(x)
+        // the second click of a double-click only resets the zoom
+        (resp.clicked() && !resp.double_clicked()).then_some(x)
     }
 }
 
@@ -365,6 +657,24 @@ fn tag(p: &egui::Painter, at: Pos2, align: Align2, text: &str) {
 fn image(p: &egui::Painter, t: &TextureHandle, r: Rect) {
     let all = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
     p.image(t.id(), r, all, Color32::WHITE);
+}
+
+/// Levels as in [`SoundScan`]; `share` columns become one.
+fn spectrogram_image(levels: &[u8], share: usize, colours: Colours) -> ColorImage {
+    let wide = (levels.len() / ROWS).div_ceil(share).max(1);
+    let shades = level_colours(colours);
+    let mut img = ColorImage::new([wide, ROWS], PLOT);
+    let mut most = vec![0u8; ROWS];
+    for (x, c) in levels.as_chunks::<ROWS>().0.iter().enumerate() {
+        if x % share == 0 {
+            most.fill(0);
+        }
+        for (y, v) in c.iter().enumerate() {
+            most[y] = most[y].max(*v);
+            img.pixels[(ROWS - 1 - y) * wide + x / share] = shades[usize::from(most[y])];
+        }
+    }
+    img
 }
 
 fn graph_image(g: &Graph) -> ColorImage {
@@ -601,7 +911,12 @@ impl App {
 
     fn analysis_head(&mut self, ui: &mut Ui) {
         let song = self.is_song();
-        let narrow = ui.available_width() < if song { 580.0 } else { 780.0 };
+        let more = match self.analysis.tab {
+            Tab::Pictures => 160.0,
+            Tab::Sound => 360.0,
+            _ => 0.0,
+        };
+        let narrow = ui.available_width() < more + if song { 580.0 } else { 780.0 };
         ui.horizontal(|ui| {
             let tabs: &[(Tab, &str, &str)] = &[
                 (Tab::Picture, "Picture", "Values of the picture in view"),
@@ -651,6 +966,9 @@ impl App {
                 .response
                 .on_hover_text("More samples tell closer tones apart, fewer show faster changes");
         }
+        if matches!(self.analysis.tab, Tab::Pictures | Tab::Sound) {
+            self.zoom_tools(ui);
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.button("Close").on_hover_text("A").clicked() {
                 self.toggle_analysis(&ctx);
@@ -666,6 +984,69 @@ impl App {
                 }
             }
         });
+    }
+
+    fn zoom_tools(&mut self, ui: &mut Ui) {
+        let a = &mut self.analysis;
+        let zoomed = a.time.is_some() || a.pitch.is_some();
+        let closer = a.time.is_some();
+        let all = Span::new(0.0, a.length);
+        let mut by = |ui: &mut Ui, sign: &str, tip: &str, on: bool, factor: f64| {
+            let b = egui::Button::new(RichText::new(sign).font(theme::strong(15.0)))
+                .min_size(Vec2::splat(26.0));
+            if ui.add_enabled(on, b).on_hover_text(tip).clicked() {
+                let t = a.time.unwrap_or(all);
+                // around the playback if that is in view
+                let at = if t.contains(a.last) {
+                    a.last
+                } else {
+                    (t.from + t.to) / 2.0
+                };
+                let t = t.zoom(factor, at, all, LEAST_TIME);
+                a.time = (t.len() < all.len() * 0.9999).then_some(t);
+            }
+        };
+        by(
+            ui,
+            "+",
+            "Zoom in: the wheel over a graph",
+            !all.is_empty(),
+            2.0,
+        );
+        by(ui, "\u{2212}", "Zoom out", closer, 0.5);
+        if ui
+            .add_enabled(zoomed, egui::Button::new("Whole length"))
+            .on_hover_text("Double-click on a graph")
+            .clicked()
+        {
+            (a.time, a.pitch) = (None, None);
+        }
+        if a.tab == Tab::Sound {
+            egui::ComboBox::from_id_salt("colours")
+                .width(76.0)
+                .selected_text(self.cfg.colours.name())
+                .show_ui(ui, |ui| {
+                    for c in Colours::ALL {
+                        ui.selectable_value(&mut self.cfg.colours, c, c.name());
+                    }
+                })
+                .response
+                .on_hover_text("Colours of the spectrogram");
+            if zoomed {
+                egui::ComboBox::from_id_salt("cut samples")
+                    .width(76.0)
+                    .selected_text(a.cut_size.to_string())
+                    .show_ui(ui, |ui| {
+                        for s in SIZES {
+                            ui.selectable_value(&mut a.cut_size, s, format!("{s} samples"));
+                        }
+                    })
+                    .response
+                    .on_hover_text(
+                        "Samples per transform of the zoomed spectrogram: more tell closer tones apart, fewer show faster changes",
+                    );
+            }
+        }
     }
 
     fn picture_page(&mut self, left: &mut Ui, right: &mut Ui) {
@@ -902,6 +1283,7 @@ impl App {
             }
             return None;
         };
+        let now = self.engine.as_ref().map_or(0.0, |e| e.position());
         let s = job.lock();
         let end = s
             .points
@@ -964,10 +1346,14 @@ impl App {
         }
         numbers(left, &rows);
 
+        let mut zoom = Zoom::new(length, self.analysis.time, self.analysis.pitch);
+        // the view goes with the playback once that leaves it
+        let last = std::mem::replace(&mut self.analysis.last, now);
+        zoom.time = zoom.time.map(|t| t.follow(last, now, zoom.all));
+        self.analysis.length = length;
         let all = right.max_rect();
         let ui = &*right;
         let p = ui.painter();
-        let now = self.engine.as_ref().map_or(0.0, |e| e.position());
         let top = s
             .format
             .as_ref()
@@ -978,6 +1364,7 @@ impl App {
             .filter_map(|p| p.change)
             .fold(1.0f32, f32::max);
         let h = all.height() / 2.0;
+        let shown = zoom.time();
         let mut go = None;
         type Pick = fn(&pc_media::analysis::Point) -> f32;
         let graphs: [(&str, f64, Pick); 2] = [
@@ -993,7 +1380,7 @@ impl App {
                 all.left_top() + Vec2::new(0.0, i as f32 * h),
                 Vec2::new(all.width(), h),
             );
-            let a = Axes::new(ui, r, name, (0.0, length), (0.0, max), false);
+            let a = Axes::new(ui, r, name, (shown.from, shown.to), (0.0, max), false);
             for k in [0.0, 0.5, 1.0] {
                 let v = max * k;
                 let label = if max < 20.0 {
@@ -1011,7 +1398,9 @@ impl App {
                 let i = s.points.partition_point(|p| t(p) <= x).saturating_sub(1);
                 s.points.get(i).map(|p| (i, p))
             };
-            let clicked = a.hover(ui, name, |x, _| match near(x) {
+            let resp = ui.interact(a.r, ui.id().with(name), Sense::click_and_drag());
+            zoom.touch(ui, &a, &resp, false);
+            let clicked = a.point(ui, &resp, |x, _| match near(x) {
                 Some((i, q)) => format!("{}, picture {i}: {:.2}", clock_ms(t(q)), f(q)),
                 None => clock_ms(x),
             });
@@ -1022,7 +1411,8 @@ impl App {
                 }));
             }
         }
-        go
+        self.analysis.time = zoom.time;
+        zoom.target(go, now, &mut self.analysis.left_at)
     }
 
     /// Text instead of the graphs if there is no sound to measure.
@@ -1122,6 +1512,7 @@ impl App {
             left.label("Measuring...");
             return None;
         };
+        let now = self.engine.as_ref().map_or(0.0, |e| e.position());
         let s = job.lock();
         let length = s.length.max(s.seconds).max(0.001);
         let mut rows = Vec::new();
@@ -1203,70 +1594,124 @@ impl App {
         }
         numbers(left, &rows);
 
+        let mut zoom = Zoom::new(length, self.analysis.time, self.analysis.pitch);
+        // the view goes with the playback once that leaves it
+        let last = std::mem::replace(&mut self.analysis.last, now);
+        zoom.time = zoom.time.map(|t| t.follow(last, now, zoom.all));
+        self.analysis.length = length;
         let all = right.max_rect();
         let ui = &*right;
         let p = ui.painter();
         let columns = s.columns.len() / ROWS;
-        let old = self.analysis.spectrogram.as_ref().map(|t| t.0);
-        if columns > 0 && old != Some(columns) {
+        let colours = self.cfg.colours;
+        let old = self.analysis.spectrogram.as_ref().map(|t| (t.0, t.1));
+        if columns > 0 && old != Some((columns, colours)) {
             // graphics cards limit the size: long tracks share columns, the loudest shows
             let share = columns.div_ceil(4096);
-            let wide = columns.div_ceil(share);
-            let mut img = ColorImage::new([wide, ROWS], PLOT);
-            let mut most = vec![0u8; ROWS];
-            let shades: Vec<Color32> = (0..=255).map(|v| shade(v as f32 / 255.0)).collect();
-            for (x, c) in s.columns.chunks(ROWS).enumerate() {
-                if x % share == 0 {
-                    most.fill(0);
-                }
-                for (y, v) in c.iter().enumerate() {
-                    most[y] = most[y].max(*v);
-                    let v = &most[y];
-                    // -100 dB is dark, -10 dB is light
-                    let db = FLOOR * (1.0 - f32::from(*v) / 255.0);
-                    let t = ((db + 100.0) / 90.0).clamp(0.0, 1.0);
-                    img.pixels[(ROWS - 1 - y) * wide + x / share] = shades[(t * 255.0) as usize];
-                }
-            }
+            let img = spectrogram_image(&s.columns, share, colours);
             let t = ui
                 .ctx()
                 .load_texture("spectrogram", img, egui::TextureOptions::LINEAR);
-            self.analysis.spectrogram = Some((columns, t));
+            self.analysis.spectrogram = Some((columns, colours, t));
         }
-        let now = self.engine.as_ref().map_or(0.0, |e| e.position());
         let h = all.height() * 0.58;
-        let (upper, lower) = all.split_top_bottom_at_y(all.top() + h);
+        // both graphs keep the same width, so their times stand above each other
+        let scale = all.width() > 420.0;
+        let mut graphs = all;
+        if scale {
+            graphs.max.x -= SCALE;
+        }
+        let (upper, lower) = graphs.split_top_bottom_at_y(all.top() + h);
         let mut go = None;
+        let (shown, pitch) = (zoom.time(), zoom.pitch());
 
+        // the part in view once more from the file, as fine as the screen
+        let zoomed = zoom.time.is_some() || zoom.pitch.is_some();
+        let mut detail = None;
+        let mut waiting = false;
+        if zoomed && shown.len() <= LONGEST_CUT && s.error.is_none() {
+            let wide = (upper.width() - LEFT - 6.0) * ui.ctx().pixels_per_point();
+            let cut = Cut {
+                from: shown.from,
+                to: shown.to,
+                low: hz_at(pitch.from) as f32,
+                high: hz_at(pitch.to) as f32,
+                columns: (wide as usize).clamp(1, 4096),
+                size: self.analysis.cut_size,
+            };
+            if self.analysis.asked_cut != Some(cut) {
+                if let Some((path, track)) = &self.analysis.of {
+                    let ctx = ui.ctx().clone();
+                    self.analysis
+                        .detail
+                        .get_or_insert_with(|| {
+                            let wake = Arc::new(move || ctx.request_repaint());
+                            DetailMeter::new(path, *track, wake)
+                        })
+                        .ask(cut);
+                    self.analysis.asked_cut = Some(cut);
+                }
+            }
+            detail = self.analysis.detail.as_ref().and_then(|d| d.answer());
+            waiting = detail.as_ref().is_none_or(|d| d.cut != cut);
+        }
+        if let Some(d) = &detail {
+            let same = |(o, c, _): &(Arc<Detail>, Colours, TextureHandle)| {
+                Arc::ptr_eq(o, d) && *c == colours
+            };
+            if !self.analysis.detail_image.as_ref().is_some_and(same) {
+                let img = spectrogram_image(&d.levels, 1, colours);
+                let t = ui
+                    .ctx()
+                    .load_texture("detail", img, egui::TextureOptions::LINEAR);
+                self.analysis.detail_image = Some((d.clone(), colours, t));
+            }
+        }
+
+        let title = match (waiting, scale) {
+            (true, _) => "Spectrogram: measuring this part...",
+            (_, true) => "Spectrogram: Hz over time",
+            _ => "Spectrogram: Hz, -100 to -10 dBFS",
+        };
         let a = Axes::new(
             ui,
             upper,
-            "Spectrogram: Hz over time, dark -100 dBFS to light -10 dBFS",
-            (0.0, length),
-            (0.0, 1.0),
+            title,
+            (shown.from, shown.to),
+            (pitch.from, pitch.to),
             false,
         );
-        if let Some((n, t)) = &self.analysis.spectrogram {
-            let end = a.px((*n as f64 * s.column_seconds).min(length));
-            image(
-                p,
-                t,
-                Rect::from_min_max(a.r.min, Pos2::new(end, a.r.bottom())),
-            );
+        if let Some((n, _, t)) = &self.analysis.spectrogram {
+            a.image(p, t, (0.0, *n as f64 * s.column_seconds), (0.0, 1.0));
         }
-        let up = |hz: f64| (hz / f64::from(LOWEST)).ln() / f64::from(HIGHEST / LOWEST).ln();
-        for (hz, l) in [(100.0, "100"), (1e3, "1k"), (1e4, "10k")] {
-            a.row(p, up(hz), l);
+        if let (Some(d), Some((_, _, t))) = (&detail, &self.analysis.detail_image) {
+            let y = |hz: f32| height_of(f64::from(hz));
+            a.image(p, t, (d.cut.from, d.cut.to), (y(d.cut.low), y(d.cut.high)));
         }
+        if scale {
+            colour_scale(p, a.r, colours);
+        }
+        a.pitches(p);
         a.times(p, false);
         a.playhead(p, now);
-        let clicked = a.hover(ui, "spectrogram", |x, y| {
-            let hz = f64::from(LOWEST) * f64::from(HIGHEST / LOWEST).powf(y);
+        let resp = ui.interact(a.r, ui.id().with("spectrogram"), Sense::click_and_drag());
+        zoom.touch(ui, &a, &resp, true);
+        let clicked = a.point(ui, &resp, |x, y| {
+            let hz = hz_at(y);
+            // from the finer part if the place lies in it
+            let fine = detail.as_ref().and_then(|d| {
+                let c = &d.cut;
+                let (low, high) = (height_of(c.low.into()), height_of(c.high.into()));
+                let (u, v) = ((x - c.from) / (c.to - c.from), (y - low) / (high - low));
+                ((0.0..1.0).contains(&u) && (0.0..1.0).contains(&v)).then(|| {
+                    let (c, r) = (u * c.columns as f64, v * ROWS as f64);
+                    d.levels.get(c as usize * ROWS + r as usize)
+                })?
+            });
             let c = (x / s.column_seconds) as usize;
             let row = ((y * ROWS as f64) as usize).min(ROWS - 1);
-            let db = s
-                .columns
-                .get(c * ROWS + row)
+            let db = fine
+                .or_else(|| s.columns.get(c * ROWS + row))
                 .map(|v| format!(", {:.0} dBFS", FLOOR * (1.0 - f32::from(*v) / 255.0)));
             format!("{}, {hz:.0} Hz{}", clock_ms(x), db.unwrap_or_default())
         });
@@ -1276,7 +1721,7 @@ impl App {
             ui,
             lower,
             "Momentary loudness in LUFS",
-            (0.0, length),
+            (shown.from, shown.to),
             (-60.0, 0.0),
             false,
         );
@@ -1296,7 +1741,9 @@ impl App {
             a.limit(p, i, &format!("integrated {i:.1}"));
         }
         a.playhead(p, now);
-        let clicked = a.hover(ui, "loudness", |x, _| {
+        let resp = ui.interact(a.r, ui.id().with("loudness"), Sense::click_and_drag());
+        zoom.touch(ui, &a, &resp, false);
+        let clicked = a.point(ui, &resp, |x, _| {
             let i = ((x - 0.4) * 10.0).round();
             let v = (i >= 0.0).then(|| s.momentary.get(i as usize)).flatten();
             match v {
@@ -1304,7 +1751,8 @@ impl App {
                 None => clock_ms(x),
             }
         });
-        clicked.or(go)
+        (self.analysis.time, self.analysis.pitch) = (zoom.time, zoom.pitch);
+        zoom.target(clicked.or(go), now, &mut self.analysis.left_at)
     }
 
     // ---- export ----

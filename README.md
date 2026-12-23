@@ -23,15 +23,18 @@ A fast player for videos and music on Windows 11, written in Rust.
 ![A song with spectrogram and loudness over time](docs/images/analysis-sound.png)
 *Analysis of a song: spectrogram, loudness and peaks of the whole track.*
 
+![Three seconds of the song, zoomed in to single notes](docs/images/analysis-zoom.png)
+*The wheel zooms in, and the part in view is measured again: single notes appear.*
+
 ## What it does
 
 - **Picture by picture.** While paused, every notch of the mouse wheel is exactly one picture, forward or back. Over the timeline this works while playing too, and pulling with the wheel button held moves the video just as finely.
 - **Zoom.** Ctrl + wheel zooms in where the mouse is. Drag to move the picture, double-click to reset.
-- **Folders.** Play all files of a folder in order (1, 2, 10), switch with a click, reorder and remove entries. Music and video folders have a list each: add several at once with +, play one or all of them. They stay, also after a restart, until you remove them.
+- **Folders.** Play all files of a folder in order (1, 2, 10), switch with a click, reorder and remove entries, copy a file name with the button in front of it. Music and video folders have a list each: add several at once with +, play one or all of them. They stay, also after a restart, until you remove them.
 - **Speed slider** from 0.1x to 4x; voices keep their pitch.
 - **Music** (MP3, M4A, AAC, FLAC, WAV, WMA, OGG, Opus) with title, artist and cover, whole folders with their subfolders, and it goes on while the window is minimised.
 - **Live spectrum (FFT) and equalizer** with ten bands and presets. The spectrum shows the sound after the equalizer, so you see what a slider does.
-- **Analysis** of videos and music with calibrated values, graphs and export as CSV: histogram, waveform, vectorscope, sharpness, change between pictures, real picture rate; frequencies in dBFS, spectrogram, loudness after ITU-R BS.1770 / EBU R 128, true peak, correlation. See [docs/analysis.md](docs/analysis.md).
+- **Analysis** of videos and music with calibrated values, graphs and export as CSV: histogram, waveform, vectorscope, sharpness, change between pictures, real picture rate; frequencies in dBFS, spectrogram, loudness after ITU-R BS.1770 / EBU R 128, true peak, correlation. Graphs over time can be zoomed down to a fifth of a second. See [docs/analysis.md](docs/analysis.md).
 - Subtitles (.srt, .vtt), sound tracks, shuffle, repeat, full screen, mini player, rotate, media keys.
 - Looks for new versions on GitHub and installs them after a click.
 
@@ -53,6 +56,8 @@ The full list, with everything that is still missing: [docs/features.md](docs/fe
 | Page Up / Page Down | previous / next |
 | `-` / `+` / Backspace | slower / faster / normal speed |
 | A | analysis: measured values and graphs |
+| Wheel over a graph of time | zoom in time; with Shift in the frequencies of the spectrogram |
+| Drag, double-click on it | move, whole length again |
 | F / Ctrl+M / Ctrl+L / Ctrl+E | full screen / mini player / playlist / equalizer |
 
 All of them are in the player under *Keyboard and mouse* (F1).
