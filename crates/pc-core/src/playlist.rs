@@ -273,6 +273,32 @@ mod tests {
     }
 
     #[test]
+    fn folders_with_music_below() {
+        let root = std::env::temp_dir().join(format!("playcraft-media-{}", std::process::id()));
+        for f in [
+            "b.mp4",
+            "a.MP3",
+            "notes.txt",
+            "Artist/Album 10/1.flac",
+            "Artist/Album 2/2.ogg",
+            "Artist/Album 2/clip.mp4",
+        ] {
+            let p = root.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "").unwrap();
+        }
+        let names: Vec<String> = media_in(&root)
+            .unwrap()
+            .iter()
+            .map(|p| file_name(p))
+            .collect();
+        // videos only from the folder itself, music from below too, album 2 before 10
+        assert_eq!(names, ["a.MP3", "b.mp4", "2.ogg", "1.flac"]);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(media_in(&root).is_err());
+    }
+
+    #[test]
     fn natural_order() {
         let mut v = vec![
             "clip 10.mp4",

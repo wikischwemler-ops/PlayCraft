@@ -16,6 +16,8 @@ Media Foundation keeps the installer small and free of foreign licence terms. FF
 
 Opened and played here: H.264, HEVC (8 and 10 bit), AV1 (8 and 10 bit), VP9 (8 and 10 bit), MPEG-2, MPEG-4 and WMV in MP4, MKV, WebM, AVI, TS and WMV.
 
+Music played here: MP3, AAC (also in M4A and MP4), Apple Lossless, FLAC, WAV, WMA, Vorbis (OGG) and Opus. Vorbis and Opus need the Web Media Extensions, which Windows 11 usually brings along.
+
 The test computer has the Store extensions for HEVC, AV1, VP9 and MPEG-2. **Without them these formats may not play on another computer**; PlayCraft then shows the message of Windows. HDR videos are mapped to normal brightness; this has been calculated, not compared on a screen. In TS files jumps are less exact.
 
 ## Measurements
@@ -40,6 +42,8 @@ Playing in the running player, about 7 seconds each:
 | H.264 1080p, 60/s | 16.7 / 17.1 / 17.5 ms | 0 | 0.17 ms |
 | HEVC 4K, 30/s | 16.7 / 17.7 / 18.3 ms | 0 | 0.19 ms |
 | H.264 1080p, 30/s, processor only | 16.7 / 17.4 / 17.8 ms | 0 | 0.22 ms |
+
+Music with the moving spectrum in view takes 0.6 ms (typical) per update. The player then sleeps until shortly before the display changes, which lowered the load from 103 to 35 % of one processor core; most of the rest is the graphics driver waiting. Videos do without this, because some of their pictures came one step late. Minimised, music took 15 % of one core in a test with a new song every three seconds.
 
 The longest single update was 88 to 110 ms and falls into the opening of the video.
 

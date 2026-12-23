@@ -134,6 +134,14 @@ pub fn cover(path: &Path, size: u32) -> Result<Cover> {
     }
 }
 
+/// A picture file, made smaller like [`cover`].
+pub fn picture(path: &Path, size: u32) -> Result<Cover> {
+    if std::fs::metadata(path)?.len() > MAX_PICTURE as u64 {
+        bail!("too large");
+    }
+    decode(&std::fs::read(path)?, size)
+}
+
 /// For MP3 files Windows can leave a rest of the picture's description in front.
 fn picture_start(data: &[u8]) -> &[u8] {
     let starts: [&[u8]; 2] = [&[0xff, 0xd8, 0xff], b"\x89PNG\r\n"];

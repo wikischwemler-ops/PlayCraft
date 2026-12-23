@@ -16,6 +16,24 @@ Compared with the video part of the reference player, whose functions were taken
 | Switch between videos in a list | Yes |
 | Played folders stay in the list, also after a restart, until removed by hand | Yes |
 | Speed slider always in view, 0.1x to 4x | Yes |
+| Music player with equalizer and FFT spectrum | Yes, see below |
+
+## Music
+
+| Function | Status |
+| --- | --- |
+| MP3, M4A (AAC, Apple Lossless), AAC, FLAC, WAV, WMA, OGG, Opus; MP4 without pictures | Yes |
+| Title, artist, album, length; cover from the song | Yes |
+| Cover from `cover`, `folder` or `front` (.jpg, .png) beside the song | Built |
+| Folder with subfolders (artist, album), videos and music mixed | Yes |
+| Next song by itself, also while the window is minimised; broken songs are skipped | Yes |
+| Live spectrum: 4096 point FFT of the sound after the equalizer, before the volume | Yes, tested with tones of every band |
+| Equalizer with the spectrum above its sliders | Yes, the effect was checked in the spectrum, not by ear |
+| Wheel over the timeline or pulling with the wheel button: one second | Yes |
+| Media display of Windows with title, artist and cover, "next" from there | Yes |
+| The display may go off while music plays, the computer stays on | Built |
+| Two songs without any gap between them | No |
+| Lyrics, ratings, a library sorted by artist | No |
 
 ## Playback
 
@@ -27,11 +45,11 @@ Compared with the video part of the reference player, whose functions were taken
 | Shuffle; repeat off, all, one | Built |
 | Volume, mute | Yes |
 | Speed with unchanged pitch | Yes (timing; the sound was not judged by ear) |
-| Equalizer: 10 bands, presets, on/off | Built (sound not judged by ear) |
+| Equalizer: 10 bands, presets, on/off | Yes (effect measured, sound not judged by ear) |
 | Several sound tracks | Built |
 | Subtitles from .srt and .vtt, found next to the video or chosen, text size | Yes (.srt next to the video), otherwise built |
 | Subtitles inside the video file | No |
-| Media keys and the media display of Windows | Built |
+| Media keys and the media display of Windows | Yes from the media display, physical keys not tried |
 | Display stays on while playing | Built |
 
 ## Window
@@ -44,7 +62,7 @@ Compared with the video part of the reference player, whose functions were taken
 | Rotate; videos of phones are turned upright by themselves | Yes for phone videos, button built |
 | Properties of the file | Yes |
 | Updates: check at start and on request, download, checksum, start of the installer | Check, download and checksum tested against a public release of another program; the whole way not yet, as PlayCraft has no public release |
-| Start page with recent videos and folders | Yes |
+| Start page with recent files and folders | Yes |
 | Light theme, accent colour | No |
 
 ## Files and lists
@@ -59,6 +77,6 @@ Compared with the video part of the reference player, whose functions were taken
 | Cast to a device | No |
 | Protected (DRM) videos | No |
 | Interlaced video is smoothed | No |
-| Music library | No, only after the video part |
+| Music library | No, folders and playlist only |
 
 A second start opens a second window.

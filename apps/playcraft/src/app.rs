@@ -1,6 +1,7 @@
 //! The player window: input, picture, timeline and control bar.
 
-use crate::platform::{self, MediaControls};
+use crate::music::Music;
+use crate::platform::{self, Awake, MediaControls, Song};
 use crate::stats::Stats;
 use crate::theme::{self, icon_button, slider, Icon};
 use crate::updater::{State as Update, Updater};
@@ -30,6 +31,8 @@ const MIN_MINI: Vec2 = Vec2::new(320.0, 180.0);
 const CONTROLS_WIDTH: f32 = 1000.0;
 /// Way of the mouse for one picture when pulling with the wheel button.
 const FINE_DRAG: f32 = 8.0;
+/// Kept free for drawing before the display changes its picture.
+const DRAW_TIME: Duration = Duration::from_millis(6);
 const HIDE_AFTER: Duration = Duration::from_millis(2500);
 
 pub enum Picked {
@@ -66,7 +69,7 @@ pub struct App {
     /// The next file, already opened so that switching is immediate.
     upcoming: Option<Engine>,
     pub info: Option<Info>,
-    failed: Option<String>,
+    pub failed: Option<String>,
     /// Files in a row that could not be played and were skipped.
     skipped: usize,
     /// The user chose this file in the list, so its error stays in view.
@@ -88,8 +91,16 @@ pub struct App {
     rx: Receiver<Picked>,
     pub updater: Updater,
     media: Option<MediaControls>,
-    media_state: (Option<PathBuf>, bool),
-    awake: bool,
+    media_state: (Option<String>, Option<Song>, bool),
+    awake: Awake,
+    pub music: Music,
+    /// The current file is a song: no picture, steps go by seconds.
+    is_song: bool,
+    /// Time between two pictures of the display, and when it was asked.
+    period: Option<(Duration, Instant)>,
+    hwnd: Option<isize>,
+    /// A song is in view and its spectrum moves with every update.
+    flowing: bool,
     /// Part of a picture left over from fine wheels, touchpads and pulling.
     fine: f32,
     scrub_playing: Option<bool>,
@@ -144,8 +155,13 @@ impl App {
             rx,
             updater: Updater::default(),
             media,
-            media_state: (None, false),
-            awake: false,
+            media_state: (None, None, false),
+            awake: Awake::No,
+            music: Music::new(&cc.egui_ctx),
+            is_song: false,
+            period: None,
+            hwnd: hwnd(cc),
+            flowing: false,
             fine: 0.0,
             scrub_playing: None,
             click_at: None,
@@ -207,29 +223,32 @@ impl App {
                 return self.load_subtitle(Some(one.clone()));
             }
             // one file: its folder is the list, so previous and next work
+            let song = playlist::is_audio(one);
             let mut all = one
                 .parent()
-                .and_then(|d| playlist::videos_in(d).ok())
+                .and_then(|d| playlist::media_in(d).ok())
                 .unwrap_or_default();
+            all.retain(|p| p.parent() == one.parent() && playlist::is_audio(p) == song);
             if !all.contains(one) {
                 all = vec![one.clone()];
             }
             let at = all.iter().position(|p| p == one).unwrap_or(0);
             self.list.set(all, at);
-            self.auto_next = false;
+            // a single video stops at its end, music goes on
+            self.auto_next = song;
             return self.open_current(ctx, true);
         }
         // single files by name, whole folders after them, each in its own order
         let (dirs, mut files): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| p.is_dir());
-        files.retain(|p| playlist::is_video(p));
+        files.retain(|p| playlist::is_media(p));
         files.sort_by(|a, b| playlist::natural_cmp(&file_name(a), &file_name(b)));
         for d in dirs.iter().rev() {
-            if playlist::videos_in(d).is_ok_and(|v| !v.is_empty()) {
+            if playlist::media_in(d).is_ok_and(|v| !v.is_empty()) {
                 keep_folder(&mut self.cfg.recent_folders, d);
             }
         }
         for d in &dirs {
-            files.extend(playlist::videos_in(d).unwrap_or_default());
+            files.extend(playlist::media_in(d).unwrap_or_default());
         }
         if !files.is_empty() {
             self.chosen = false;
@@ -241,7 +260,7 @@ impl App {
     }
 
     pub fn open_folder(&mut self, ctx: &egui::Context, dir: &Path) {
-        match playlist::videos_in(dir) {
+        match playlist::media_in(dir) {
             Ok(v) if !v.is_empty() => {
                 self.chosen = false;
                 keep_folder(&mut self.cfg.recent_folders, dir);
@@ -250,7 +269,7 @@ impl App {
                 self.list_open = true;
                 self.open_current(ctx, true);
             }
-            Ok(_) => self.note("There are no videos in this folder"),
+            Ok(_) => self.note("There are no videos or songs in this folder"),
             Err(e) => self.note(format!("Cannot read the folder: {e}")),
         }
     }
@@ -265,21 +284,28 @@ impl App {
         }
     }
 
-    /// Puts the videos of a folder behind the current playlist.
+    /// Puts the files of a folder behind the current playlist.
     pub fn add_folder(&mut self, ctx: &egui::Context, dir: &Path) {
-        match playlist::videos_in(dir) {
+        match playlist::media_in(dir) {
             Ok(v) if !v.is_empty() => {
-                self.note(format!("{} videos added", v.len()));
+                self.note(format!("{} files added", v.len()));
                 self.add_files(ctx, v);
             }
-            Ok(_) => self.note("There are no videos in this folder"),
+            Ok(_) => self.note("There are no videos or songs in this folder"),
             Err(e) => self.note(format!("Cannot read the folder: {e}")),
         }
     }
 
-    /// Folder of the current video.
+    /// The remembered folder the current file comes from. Music can lie deeper.
     pub fn current_folder(&self) -> Option<&Path> {
-        self.list.current()?.parent()
+        let p = self.list.current()?;
+        let dirs = self.cfg.recent_folders.iter().map(PathBuf::as_path);
+        dirs.filter(|d| p.starts_with(d))
+            .max_by_key(|d| d.as_os_str().len())
+    }
+
+    pub fn is_song(&self) -> bool {
+        self.is_song
     }
 
     pub fn open_current(&mut self, ctx: &egui::Context, play: bool) {
@@ -290,6 +316,15 @@ impl App {
             Some(e) if e.path == path => e,
             _ => self.load(ctx, &path),
         };
+        let song = playlist::is_audio(&path);
+        if song != self.is_song {
+            // slow motion is meant for the video, not for the music after it
+            self.speed = 1.0;
+        }
+        self.is_song = song;
+        if song {
+            self.frame = None;
+        }
         e.set_speed(self.speed);
         if play {
             e.play();
@@ -302,13 +337,13 @@ impl App {
         self.view = View::default();
         self.turns = 0;
         self.scrub_playing = None;
-        self.subtitle_files = subtitles::sidecars(&path);
+        self.subtitle_files = if song {
+            Vec::new()
+        } else {
+            subtitles::sidecars(&path)
+        };
         self.load_subtitle(self.subtitle_files.first().cloned());
         remember(&mut self.cfg.recent_files, &path);
-        ctx.send_viewport_cmd(ViewportCommand::Title(format!(
-            "{} - PlayCraft",
-            file_name(&path)
-        )));
         ctx.request_repaint();
     }
 
@@ -363,10 +398,13 @@ impl App {
 
     pub fn pick_files(&self, ctx: &egui::Context, add: bool) {
         self.dialog(ctx, move |d| {
+            let all = [playlist::VIDEO_EXTENSIONS, playlist::AUDIO_EXTENSIONS].concat();
             let v = d
+                .add_filter("Videos and music", &all)
                 .add_filter("Videos", playlist::VIDEO_EXTENSIONS)
+                .add_filter("Music", playlist::AUDIO_EXTENSIONS)
                 .add_filter("All files", &["*"])
-                .set_title(if add { "Add videos" } else { "Open videos" })
+                .set_title(if add { "Add files" } else { "Open files" })
                 .pick_files()?;
             Some(if add {
                 Picked::Add(v)
@@ -408,6 +446,9 @@ impl App {
     }
 
     fn step(&mut self, n: i64) {
+        if self.is_song {
+            return self.skip(n as f64);
+        }
         if let Some(e) = &self.engine {
             self.stats.step();
             e.step(n);
@@ -468,7 +509,12 @@ impl App {
         send(ViewportCommand::MinInnerSize(least));
         send(ViewportCommand::Fullscreen(mode == Mode::Full));
         if mode == Mode::Mini {
-            let (w, h) = self.picture_size().unwrap_or((16.0, 9.0));
+            let other = if self.is_song {
+                (1.0, 1.0)
+            } else {
+                (16.0, 9.0)
+            };
+            let (w, h) = self.picture_size().unwrap_or(other);
             let k = (420.0 / w).min(420.0 / h);
             send(ViewportCommand::Decorations(false));
             send(ViewportCommand::InnerSize(Vec2::new(
@@ -613,11 +659,12 @@ impl App {
     }
 
     /// Moves by pictures, a running video stops. Parts of a picture add up.
+    /// Music moves by seconds and goes on.
     fn fine_step(&mut self, pictures: f32) {
         if pictures == 0.0 {
             return;
         }
-        if let Some(e) = &self.engine {
+        if let Some(e) = self.engine.as_ref().filter(|_| !self.is_song) {
             e.pause();
         }
         if self.fine.signum() != pictures.signum() {
@@ -636,7 +683,7 @@ impl App {
         let middle = egui::PointerButton::Middle;
         if resp.drag_started_by(middle) {
             self.fine = 0.0;
-            if let Some(e) = &self.engine {
+            if let Some(e) = self.engine.as_ref().filter(|_| !self.is_song) {
                 e.pause();
             }
         }
@@ -646,7 +693,58 @@ impl App {
         }
     }
 
+    /// A click on the picture or cover plays or pauses, a double click changes to
+    /// the full screen and back.
+    fn click(&mut self, ctx: &egui::Context, resp: &egui::Response) {
+        if resp.double_clicked() {
+            self.click_at = None;
+            if !self.view.is_reset() {
+                self.view = View::default();
+            } else {
+                let to = if self.mode == Mode::Normal {
+                    Mode::Full
+                } else {
+                    Mode::Normal
+                };
+                self.set_mode(ctx, to);
+            }
+        } else if resp.clicked() && !self.menu_open {
+            self.click_at = Some(Instant::now());
+        }
+        if let Some(t) = self.click_at {
+            let wait = Duration::from_millis(260);
+            if t.elapsed() >= wait {
+                self.click_at = None;
+                self.toggle();
+            } else {
+                ctx.request_repaint_after(wait - t.elapsed());
+            }
+        }
+    }
+
+    /// The mouse over the cover: the wheel is the volume.
+    pub fn song_mouse(&mut self, ctx: &egui::Context, resp: &egui::Response) {
+        if resp.contains_pointer() && self.dialog.is_none() {
+            for (notches, _) in wheel_notches(ctx) {
+                self.change_volume(notches * 0.05);
+            }
+        }
+        self.fine_drag(resp);
+        if resp.drag_started_by(egui::PointerButton::Primary) && self.mode == Mode::Mini {
+            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+        }
+        self.click(ctx, resp);
+    }
+
     // ---- drawing ----
+
+    fn stage(&mut self, ui: &mut Ui) {
+        if self.is_song {
+            self.song(ui);
+        } else {
+            self.picture(ui);
+        }
+    }
 
     fn picture(&mut self, ui: &mut Ui) {
         let area = ui.max_rect();
@@ -673,30 +771,7 @@ impl App {
                 ctx.send_viewport_cmd(ViewportCommand::StartDrag);
             }
         }
-        if resp.double_clicked() {
-            self.click_at = None;
-            if zoomed {
-                self.view = View::default();
-            } else {
-                let to = if self.mode == Mode::Normal {
-                    Mode::Full
-                } else {
-                    Mode::Normal
-                };
-                self.set_mode(&ctx, to);
-            }
-        } else if resp.clicked() && !self.menu_open {
-            self.click_at = Some(Instant::now());
-        }
-        if let Some(t) = self.click_at {
-            let wait = Duration::from_millis(260);
-            if t.elapsed() >= wait {
-                self.click_at = None;
-                self.toggle();
-            } else {
-                ctx.request_repaint_after(wait - t.elapsed());
-            }
-        }
+        self.click(&ctx, &resp);
         if let (Some(f), Some(pic)) = (self.frame.clone(), self.picture_size()) {
             let place = self.view.place(win, pic);
             self.renderer
@@ -897,7 +972,7 @@ impl App {
             && icon_button(
                 u,
                 Icon::Previous,
-                "Previous video (Page Up)",
+                "Previous (Page Up)",
                 false,
                 self.list.has(-1),
             )
@@ -943,21 +1018,14 @@ impl App {
             self.skip(30.0);
         }
         if !mini
-            && icon_button(
-                u,
-                Icon::Next,
-                "Next video (Page Down)",
-                false,
-                self.list.has(1),
-            )
-            .clicked()
+            && icon_button(u, Icon::Next, "Next (Page Down)", false, self.list.has(1)).clicked()
         {
             self.go(&ctx, 1);
         }
         let (icon, tip) = match self.list.repeat {
             Repeat::Off => (Icon::Repeat, "Repeat: off"),
-            Repeat::All => (Icon::Repeat, "Repeat: all videos"),
-            Repeat::One => (Icon::RepeatOne, "Repeat: this video"),
+            Repeat::All => (Icon::Repeat, "Repeat: the whole list"),
+            Repeat::One => (Icon::RepeatOne, "Repeat: this one"),
         };
         if !mini && icon_button(u, icon, tip, self.list.repeat != Repeat::Off, true).clicked() {
             self.cycle_repeat();
@@ -1004,14 +1072,24 @@ impl App {
             if icon_button(u, Icon::List, "Playlist (Ctrl+L)", self.list_open, true).clicked() {
                 self.list_open = !self.list_open;
             }
-            let s = icon_button(
-                u,
-                Icon::Subtitles,
-                "Subtitles and sound track",
-                self.subtitle.is_some(),
-                true,
-            );
-            crate::panels::subtitle_menu(self, u, &s);
+            if self.is_song {
+                let on = self.cfg.equalizer_on;
+                if icon_button(u, Icon::Equalizer, "Equalizer (Ctrl+E)", on, true).clicked() {
+                    self.dialog = match self.dialog {
+                        Some(Dialog::Equalizer) => None,
+                        _ => Some(Dialog::Equalizer),
+                    };
+                }
+            } else {
+                let s = icon_button(
+                    u,
+                    Icon::Subtitles,
+                    "Subtitles and sound track",
+                    self.subtitle.is_some(),
+                    true,
+                );
+                crate::panels::subtitle_menu(self, u, &s);
+            }
             if right.width() > 290.0 {
                 let v = if self.cfg.muted { 0.0 } else { self.cfg.volume };
                 let (resp, new) = slider(u, 92.0, v, &[], "Volume");
@@ -1087,7 +1165,56 @@ impl App {
 
     // ---- once per update ----
 
+    /// Graphics drivers can wait for the display by turning in circles, which costs
+    /// a whole processor core. For music most of that time is slept away. Videos keep
+    /// the exact way: measured, some of their pictures came one step late.
+    fn rest(&mut self) {
+        if !self.flowing {
+            return;
+        }
+        if self.period.is_none_or(|p| p.1.elapsed().as_secs() >= 2) {
+            let p = self.hwnd.and_then(platform::display_period);
+            self.period = Some((p.unwrap_or_default(), Instant::now()));
+        }
+        if let Some((p, _)) = self.period {
+            std::thread::sleep(p.saturating_sub(DRAW_TIME));
+        }
+    }
+
+    /// Title of the window and the media display of Windows.
+    fn announce(&mut self, ctx: &egui::Context, playing: bool) {
+        let Some(path) = self.list.current().cloned() else {
+            return;
+        };
+        let (mut title, mut song) = (file_name(&path), None);
+        let mut name = title.clone();
+        if self.is_song {
+            title = self.music.title(&path);
+            let t = self.music.tags(&path).cloned().unwrap_or_default();
+            name = if t.artist.is_empty() {
+                title.clone()
+            } else {
+                format!("{title} - {}", t.artist)
+            };
+            let cover = self.music.thumbnail.as_ref().filter(|c| c.0 == path);
+            song = Some(Song {
+                artist: t.artist,
+                album: t.album,
+                cover: cover.map(|c| c.1.clone()),
+            });
+        }
+        let state = (Some(title), song, playing);
+        if state != self.media_state {
+            if let Some(m) = &self.media {
+                m.update(state.0.as_deref(), state.1.as_ref(), playing);
+            }
+            ctx.send_viewport_cmd(ViewportCommand::Title(format!("{name} - PlayCraft")));
+            self.media_state = state;
+        }
+    }
+
     fn background(&mut self, ctx: &egui::Context) {
+        self.music.collect(ctx);
         while let Ok(p) = self.rx.try_recv() {
             match p {
                 Picked::Files(v) => self.open_paths(ctx, v),
@@ -1133,6 +1260,8 @@ impl App {
         if self.info.is_none() && self.failed.is_none() {
             match e.status() {
                 Status::Ready(i) => {
+                    // an MP4 file without pictures is a song too
+                    self.is_song = i.music;
                     self.info = Some(i);
                     self.skipped = 0;
                 }
@@ -1182,17 +1311,16 @@ impl App {
                 self.upcoming = Some(self.load(ctx, &n));
             }
         }
-        if playing != self.awake {
-            self.awake = playing;
-            platform::keep_awake(playing);
+        let awake = match (playing, self.is_song) {
+            (false, _) => Awake::No,
+            (_, true) => Awake::Computer,
+            _ => Awake::Display,
+        };
+        if awake != self.awake {
+            self.awake = awake;
+            platform::keep_awake(awake);
         }
-        let state = (self.list.current().cloned(), playing);
-        if state != self.media_state {
-            if let Some(m) = &self.media {
-                m.update(state.0.as_deref().map(file_name).as_deref(), playing);
-            }
-            self.media_state = state;
-        }
+        self.announce(ctx, playing);
     }
 }
 
@@ -1205,6 +1333,7 @@ impl eframe::App for App {
     }
 
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.rest();
         let began = Instant::now();
         self.background(ctx);
         self.keys(ctx);
@@ -1230,11 +1359,11 @@ impl eframe::App for App {
             }
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
-                .show(ctx, |ui| self.picture(ui));
+                .show(ctx, |ui| self.stage(ui));
         } else {
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
-                .show(ctx, |ui| self.picture(ui));
+                .show(ctx, |ui| self.stage(ui));
             let idle = self.active_at.elapsed();
             let busy = ctx.is_using_pointer()
                 || ctx.memory(|m| m.any_popup_open())
@@ -1274,7 +1403,7 @@ impl eframe::App for App {
             p.text(
                 r.center(),
                 Align2::CENTER_CENTER,
-                "Drop videos or a folder to play",
+                "Drop videos, music or a folder to play",
                 theme::strong(20.0),
                 theme::TEXT,
             );
@@ -1288,8 +1417,15 @@ impl eframe::App for App {
             self.frame.as_ref().map_or(0, |f| f.time),
             settled,
         );
-        if playing || !settled {
+        // nobody sees a minimised window; ten looks a second are enough for the end
+        // of a file and the media keys
+        let hidden = ctx.input(|i| i.viewport().minimized == Some(true));
+        let moving = !self.is_song || !self.home || self.dialog.is_some();
+        self.flowing = !hidden && playing && moving && self.is_song;
+        if !hidden && (!settled || playing && moving) {
             ctx.request_repaint();
+        } else if playing || !settled {
+            ctx.request_repaint_after(Duration::from_millis(100));
         }
         // folders at once, the rest when nothing moves
         let folders = self.cfg.recent_folders != self.saved.recent_folders;
@@ -1328,7 +1464,7 @@ impl App {
                         .sum::<u32>()
                 });
                 s.write(&format!(
-                    "{label}: file={} index={:?} playing={} pos={:.3} picture={number:?} zoom={:.2} centre={:.3},{:.3} speed={:.2} volume={:.2} muted={} mode={} list={} cues={} failed={:?} window={:?}",
+                    "{label}: file={} index={:?} playing={} pos={:.3} picture={number:?} zoom={:.2} centre={:.3},{:.3} speed={:.2} volume={:.2} muted={} mode={} list={} cues={} failed={:?} window={:?} song={} title={:?} length={:.1} {}",
                     self.list.current().map(|p| file_name(p)).unwrap_or_default(),
                     self.list.current_index(),
                     e.is_some_and(Engine::is_playing),
@@ -1348,6 +1484,10 @@ impl App {
                     self.cues.len(),
                     self.failed,
                     ctx.screen_rect().size(),
+                    self.is_song,
+                    self.media_state.0,
+                    self.info.as_ref().map_or(0.0, |i| i.duration),
+                    self.music.describe(),
                 ));
             }
         }
