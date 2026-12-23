@@ -75,7 +75,7 @@ Compared with the video part of the reference player, whose functions were taken
 | Fill the window without black bars | Built |
 | Rotate; videos of phones are turned upright by themselves | Yes for phone videos, button built |
 | Properties of the file | Yes |
-| Updates: check at start and on request, download, checksum, start of the installer | Check, download and checksum tested against a public release of another program; the whole way not yet, as PlayCraft has no public release |
+| Updates: check at start and on request, download, checksum, start of the installer | Yes, tested with release 0.1.0 up to the first page of the installer; installing over an older version this way was not checked |
 | Start page with recent files and folders | Yes |
 | Light theme, accent colour | No |
 
