@@ -66,10 +66,6 @@ impl Look {
         self as usize >= Look::Hologram as usize
     }
 
-    pub fn next(self) -> Look {
-        Look::ALL[(self as usize + 1) % Look::ALL.len()]
-    }
-
     pub fn name(self) -> &'static str {
         match self {
             Look::Lines => "Light lines",
@@ -235,13 +231,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_look_has_its_turn() {
-        let mut look = Look::default();
-        for want in Look::ALL {
-            assert_eq!(look, want);
-            look = look.next();
+    fn every_look_has_its_place_and_name() {
+        for (i, look) in Look::ALL.into_iter().enumerate() {
+            assert_eq!(look as usize, i);
+            let same = Look::ALL.iter().filter(|l| l.name() == look.name());
+            assert_eq!(same.count(), 1);
         }
-        assert_eq!(look, Look::default());
     }
 
     #[test]

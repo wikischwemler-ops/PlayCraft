@@ -217,17 +217,6 @@ fn average(rgba: &[u8]) -> Color32 {
 }
 
 impl App {
-    /// The next of the moving pictures under a song.
-    pub fn next_look(&mut self) {
-        self.cfg.look = self.cfg.look.next();
-        let name = self.cfg.look.name();
-        if Visual::is_3d(self.cfg.look) {
-            self.note(format!("{name} (pull to turn, Ctrl + wheel to zoom)"));
-        } else {
-            self.note(name);
-        }
-    }
-
     /// A large cover above the moving picture, or a small one in the corner again.
     pub fn toggle_cover(&mut self) {
         self.cfg.large_cover = !self.cfg.large_cover;
@@ -238,42 +227,52 @@ impl App {
         self.music.visual.reset(self.cfg.look);
     }
 
+    /// All looks at a glance, small enough to leave the picture in view.
     fn look_menu(&mut self, ui: &mut Ui) {
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        for style in [egui::TextStyle::Button, egui::TextStyle::Body] {
+            ui.style_mut()
+                .text_styles
+                .insert(style, FontId::proportional(13.0));
+        }
+        let s = ui.spacing_mut();
+        s.item_spacing = Vec2::new(4.0, 0.0);
+        s.button_padding = Vec2::new(6.0, 1.0);
+        s.interact_size.y = 21.0;
         let mut done = false;
+        let kind = |l: Look| usize::from(l.is_measure()) + 2 * usize::from(l.is_future());
         ui.horizontal_top(|ui| {
-            let kind = |l: Look| usize::from(l.is_measure()) + 2 * usize::from(l.is_future());
-            for (i, head) in ["Looks", "Measurements in 3D", "Futuristic"]
+            for (i, head) in ["Looks", "Measurements", "Futuristic"]
                 .into_iter()
                 .enumerate()
             {
                 ui.vertical(|ui| {
-                    ui.label(egui::RichText::new(head).color(theme::MUTED));
-                    for look in Look::ALL {
-                        if kind(look) != i {
-                            continue;
-                        }
+                    ui.horizontal(|ui| {
+                        ui.add_space(6.0);
+                        ui.label(egui::RichText::new(head).color(theme::MUTED));
+                    });
+                    for look in Look::ALL.into_iter().filter(|l| kind(*l) == i) {
                         let now = look == self.cfg.look;
                         if ui.selectable_label(now, look.name()).clicked() {
                             self.cfg.look = look;
                             done = true;
                         }
                     }
-                    if i == 1 {
-                        ui.separator();
-                        let large = self.cfg.large_cover;
-                        if ui
-                            .selectable_label(large, "Large cover (Shift+V)")
-                            .clicked()
-                        {
-                            self.toggle_cover();
-                            done = true;
-                        }
-                        if ui.selectable_label(false, "Reset the view (0)").clicked() {
-                            self.reset_look();
-                            done = true;
-                        }
-                    }
                 });
+            }
+        });
+        ui.add_space(3.0);
+        ui.separator();
+        ui.add_space(3.0);
+        ui.horizontal(|ui| {
+            let large = self.cfg.large_cover;
+            if ui.selectable_label(large, "Large cover").clicked() {
+                self.toggle_cover();
+                done = true;
+            }
+            if ui.selectable_label(false, "Reset the view").clicked() {
+                self.reset_look();
+                done = true;
             }
         });
         if done {
@@ -337,20 +336,17 @@ impl App {
                 r.min.y += ROUND + if below { 62.0 } else { 12.0 };
             }
             r.max.y -= 18.0;
-            // a click on the moving picture shows the next one
-            let next = ui
-                .interact(r, ui.id().with("look"), Sense::click_and_drag())
-                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let next = ui.interact(r, ui.id().with("look"), Sense::click_and_drag());
             next.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Next look of the music")
+                egui::WidgetInfo::labeled(
+                    egui::WidgetType::Other,
+                    true,
+                    "Moving picture of the music",
+                )
             });
-            if large {
-                // like a video: plays, pauses, full screen
-                self.click(&ctx, &next);
-            } else if next.clicked() {
-                self.next_look();
-            }
+            self.click(&ctx, &next);
             next.context_menu(|ui| self.look_menu(ui));
+            resp.context_menu(|ui| self.look_menu(ui));
             if Visual::is_3d(self.cfg.look) {
                 if next.dragged_by(egui::PointerButton::Primary) {
                     self.music.visual.pull(self.cfg.look, next.drag_delta());

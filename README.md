@@ -15,7 +15,7 @@ A fast player for videos and music on Windows 11, written in Rust.
 *Music with a small round cover in the corner and the sound as mountains in 3D, which turn with the mouse.*
 
 ![Eight looks of the music: light lines, mountains, 3D mountains, LED dots, net around the head, circle of directions, sound stage, bars](docs/images/looks.png)
-*Eight looks of the same song. The V key changes to the next one, a right click shows them all.*
+*Eight looks of the same song. A right click on the moving picture shows them all.*
 
 ![Six measurements in 3D: waterfall spectrum, pitch helix, stereo field, phase space, analytic signal, stereo trace](docs/images/science.png)
 *Six measurements in 3D with axes and units.*
@@ -42,7 +42,7 @@ A fast player for videos and music on Windows 11, written in Rust.
 - **Folders.** Play all files of a folder in order (1, 2, 10), switch with a click, reorder and remove entries, copy a file name with the button in front of it. Music and video folders have a list each: add several at once with +, play one or all of them. They stay, also after a restart, until you remove them.
 - **Speed slider** from 0.1x to 4x; voices keep their pitch.
 - **Music** (MP3, M4A, AAC, FLAC, WAV, WMA, OGG, Opus) with title, artist and cover, whole folders with their subfolders, and it goes on while the window is minimised.
-- **Eight moving looks of the music**: light lines, mountains, mountains in 3D, LED dots and bars show the pitches; a net around the head, a circle of directions and a sound stage show where the sound comes from. They fill the window, with a small round cover in the corner. V shows the next one, right click to choose, pull to turn the ones in 3D.
+- **Eight moving looks of the music**: light lines, mountains, mountains in 3D, LED dots and bars show the pitches; a net around the head, a circle of directions and a sound stage show where the sound comes from. They fill the window, with a small round cover in the corner. Right click to choose, pull to turn the ones in 3D.
 - **Six futuristic looks**: a hologram that bulges with the pitches, cockpit rings with level, correlation and the spectrum of both sides, a plasma field between left and right, a particle stream, a flight through a tunnel of spectra, and a harmony net that ties notes sounding together and names the chord.
 - **Six measurements of the music in 3D**: waterfall spectrum, pitch helix, stereo field, phase space, analytic signal and stereo trace, with axes in Hz, dB and seconds. The mouse reads values, Ctrl + wheel zooms, and while paused the picture stands still. What each value means: [docs/analysis.md](docs/analysis.md#measurements-in-3d-while-the-music-plays).
 - **Live spectrum (FFT) and equalizer** with ten bands and presets. The spectrum shows the sound after the equalizer, so you see what a slider does.
@@ -62,12 +62,12 @@ The full list, with everything that is still missing: [docs/features.md](docs/fe
 | The same with music | one second instead of one picture, and it goes on playing |
 | Wheel while playing or over a cover, or Up / Down | volume |
 | Ctrl + wheel | zoom at the mouse |
-| Double-click | reset the zoom, otherwise full screen |
+| Double-click | video: reset the zoom, otherwise full screen |
 | Click, Space | play or pause |
 | Left / Right | 10 seconds back / 30 seconds forward |
 | Page Up / Page Down | previous / next |
 | `-` / `+` / Backspace | slower / faster / normal speed |
-| V | music: next look; right click to choose |
+| Right click on the moving picture | music: choose one of its looks |
 | Shift+V | music: large cover above the moving picture, or back |
 | Pull, Ctrl + wheel, 0 on a look in 3D | turn, zoom at the mouse, as at the start |
 | A | analysis: measured values and graphs |

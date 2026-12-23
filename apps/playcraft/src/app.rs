@@ -705,7 +705,6 @@ impl App {
                 }
                 (false, _, Key::A) if playing_view => self.toggle_analysis(ctx),
                 (false, true, Key::V) if playing_view && self.is_song => self.toggle_cover(),
-                (false, _, Key::V) if playing_view && self.is_song => self.next_look(),
                 (_, _, Key::Num0) if self.is_song => self.reset_look(),
                 (_, _, Key::Num0) => self.view = View::default(),
                 (false, _, Key::Minus) => self.nudge_speed(-1),
@@ -801,19 +800,17 @@ impl App {
     }
 
     /// A click on the picture or cover plays or pauses, a double click changes to
-    /// the full screen and back.
+    /// the full screen and back. Music only leaves it that way: someone who clicks
+    /// around in the moving picture does not want a larger window.
     pub fn click(&mut self, ctx: &egui::Context, resp: &egui::Response) {
         if resp.double_clicked() {
             self.click_at = None;
             if !self.view.is_reset() {
                 self.view = View::default();
-            } else {
-                let to = if self.mode == Mode::Normal {
-                    Mode::Full
-                } else {
-                    Mode::Normal
-                };
-                self.set_mode(ctx, to);
+            } else if self.mode != Mode::Normal {
+                self.set_mode(ctx, Mode::Normal);
+            } else if !self.is_song {
+                self.set_mode(ctx, Mode::Full);
             }
         } else if resp.clicked() && !self.menu_open {
             self.click_at = Some(Instant::now());
