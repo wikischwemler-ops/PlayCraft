@@ -81,6 +81,96 @@ pub fn levels(samples: &[f32], bars: usize, low: f32, high: f32) -> Vec<f32> {
         .collect()
 }
 
+/// Exact levels, without the smoothing and lifting of the bars: Hann window, a sine
+/// at full scale has 0 dB.
+pub struct Analyser {
+    window: Vec<f32>,
+}
+
+impl Analyser {
+    /// `size` must be a power of two.
+    pub fn new(size: usize) -> Analyser {
+        let step = std::f64::consts::TAU / size as f64;
+        Analyser {
+            window: (0..size)
+                .map(|i| (0.5 - 0.5 * (step * i as f64).cos()) as f32)
+                .collect(),
+        }
+    }
+
+    pub fn size(&self) -> usize {
+        self.window.len()
+    }
+
+    /// Mean power of the channels for every step of `rate / size` Hz. `samples` are
+    /// interleaved and hold at least `size` per channel.
+    pub fn power(&self, samples: &[f32], channels: usize) -> Vec<f32> {
+        let n = self.size();
+        let mut out = vec![0.0f32; n / 2 + 1];
+        // the window halves a sine and the transform splits it into two halves
+        let scale = (4.0 / n as f32).powi(2) / channels as f32;
+        for c in (0..channels).step_by(2) {
+            // two channels in one transform, told apart by symmetry
+            let pick = |c: usize| -> Vec<f32> {
+                if c >= channels {
+                    return vec![0.0; n];
+                }
+                let s = samples.iter().skip(c).step_by(channels);
+                s.zip(&self.window).map(|(v, w)| v * w).collect()
+            };
+            let (mut re, mut im) = (pick(c), pick(c + 1));
+            fft(&mut re, &mut im);
+            for (k, o) in out.iter_mut().enumerate() {
+                let m = (n - k) % n;
+                let p = re[k] * re[k] + im[k] * im[k] + re[m] * re[m] + im[m] * im[m];
+                *o += p / 2.0 * scale;
+            }
+        }
+        out
+    }
+}
+
+pub fn power_db(p: f32) -> f32 {
+    10.0 * p.max(1e-20).log10()
+}
+
+/// Frequency and level of the strongest tone from 10 Hz on, more exact than the
+/// steps of the transform.
+pub fn strongest(power: &[f32], hz_per_step: f32) -> Option<(f32, f32)> {
+    let first = ((10.0 / hz_per_step).ceil() as usize).max(1);
+    let k =
+        (first..power.len().saturating_sub(1)).max_by(|a, b| power[*a].total_cmp(&power[*b]))?;
+    let level = power_db(power[k]);
+    if level < -100.0 {
+        return None;
+    }
+    // with this window the two highest steps tell the exact place and height
+    let (left, right) = (power[k - 1], power[k + 1]);
+    let r = (left.max(right) / power[k]).sqrt();
+    let d = ((2.0 * r - 1.0) / (r + 1.0)).clamp(0.0, 0.5);
+    let lost = if d > 0.0 {
+        PI * d * (1.0 - d * d) / (PI * d).sin()
+    } else {
+        1.0
+    };
+    let d = if left > right { -d } else { d };
+    Some(((k as f32 + d) * hz_per_step, level + 20.0 * lost.log10()))
+}
+
+/// Nearest note and how far off it is, in hundredths of a semitone (A4 = 440 Hz).
+pub fn note(hz: f32) -> (String, i32) {
+    const NAMES: [&str; 12] = [
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    ];
+    let n = 69.0 + 12.0 * (hz / 440.0).log2();
+    let near = n.round() as i32;
+    let name = NAMES[near.rem_euclid(12) as usize];
+    (
+        format!("{name}{}", near.div_euclid(12) - 1),
+        ((n - near as f32) * 100.0).round() as i32,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,5 +228,46 @@ mod tests {
         assert!(levels(&[0.0; 100], 48, 40.0, 16000.0)
             .iter()
             .all(|v| *v == 0.0));
+    }
+
+    #[test]
+    fn exact_levels() {
+        let a = Analyser::new(8192);
+        let step = 44_100.0 / 8192.0;
+        for (hz, loud, level) in [
+            (1000.0f32, 0.1f32, -20.0f32),
+            (440.0, 1.0, 0.0),
+            (61.3, 0.5, -6.02),
+        ] {
+            let s: Vec<f32> = (0..8192)
+                .flat_map(|i| {
+                    let v = loud
+                        * (std::f64::consts::TAU * hz as f64 * i as f64 / 44_100.0).sin() as f32;
+                    [v, v]
+                })
+                .collect();
+            let (f, l) = strongest(&a.power(&s, 2), step).unwrap();
+            assert!(
+                (f - hz).abs() < 0.05 && (l - level).abs() < 0.02,
+                "{hz}: {f} {l}"
+            );
+            // the same tone in one of two channels has half the mean power
+            let one: Vec<f32> = s
+                .iter()
+                .enumerate()
+                .map(|(i, v)| if i % 2 == 0 { *v } else { 0.0 })
+                .collect();
+            let (_, l) = strongest(&a.power(&one, 2), step).unwrap();
+            assert!((l - level + 3.01).abs() < 0.02, "{hz}: {l}");
+        }
+        assert_eq!(strongest(&a.power(&[0.0; 8192], 1), step), None);
+    }
+
+    #[test]
+    fn notes() {
+        assert_eq!(note(440.0), ("A4".into(), 0));
+        assert_eq!(note(261.63), ("C4".into(), 0));
+        assert_eq!(note(27.5), ("A0".into(), 0));
+        assert_eq!(note(445.0), ("A4".into(), 20));
     }
 }

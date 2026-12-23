@@ -1,6 +1,8 @@
 //! Player logic without Windows or UI.
 
 pub mod config;
+pub mod loudness;
+pub mod picture;
 pub mod playlist;
 pub mod sound;
 pub mod spectrum;

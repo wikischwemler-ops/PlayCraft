@@ -1,5 +1,6 @@
 //! The player window: input, picture, timeline and control bar.
 
+use crate::analysis::Analysis;
 use crate::music::Music;
 use crate::platform::{self, Awake, MediaControls, Song};
 use crate::stats::Stats;
@@ -13,7 +14,7 @@ use pc_core::config::{keep_folder, remember, Config};
 use pc_core::playlist::{self, file_name, Kind, Playlist, Repeat};
 use pc_core::subtitles::{self, Cue};
 use pc_core::time::{clock, clock_ms};
-use pc_core::view::View;
+use pc_core::view::{stored_point, View};
 use pc_media::engine::{Engine, Info, Status};
 use pc_media::reader::Frame;
 use std::path::{Path, PathBuf};
@@ -42,6 +43,8 @@ pub enum Picked {
     /// Only put into the list of folders.
     Keep(Kind, Vec<PathBuf>),
     Subtitle(PathBuf),
+    /// Something was done; tell the user.
+    Note(String),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -76,7 +79,8 @@ pub struct App {
     skipped: usize,
     /// The user chose this file in the list, so its error stays in view.
     pub chosen: bool,
-    frame: Option<Arc<Frame>>,
+    pub frame: Option<Arc<Frame>>,
+    pub analysis: Analysis,
     renderer: Renderer,
     pub view: View,
     pub turns: u8,
@@ -141,6 +145,7 @@ impl App {
             skipped: 0,
             chosen: false,
             frame: None,
+            analysis: Analysis::new(),
             renderer: Renderer::default(),
             view: View::default(),
             turns: 0,
@@ -269,7 +274,10 @@ impl App {
         }
     }
 
-    fn play_list(&mut self, ctx: &egui::Context, files: Vec<PathBuf>) {
+    fn play_list(&mut self, ctx: &egui::Context, mut files: Vec<PathBuf>) {
+        // a folder and one inside of it hold the same songs
+        let mut seen = std::collections::HashSet::new();
+        files.retain(|f| seen.insert(f.clone()));
         if files.is_empty() {
             return self.note("There are no videos or songs in this folder");
         }
@@ -510,6 +518,20 @@ impl App {
         });
     }
 
+    pub fn save_table(&self, ctx: &egui::Context, name: String, text: String) {
+        self.dialog(ctx, move |d| {
+            let p = d
+                .add_filter("Table", &["csv"])
+                .set_title("Save the measured values")
+                .set_file_name(name)
+                .save_file()?;
+            Some(Picked::Note(match std::fs::write(&p, text) {
+                Ok(()) => format!("Saved: {}", file_name(&p)),
+                Err(e) => format!("Cannot save the table: {e}"),
+            }))
+        });
+    }
+
     // ---- actions ----
 
     fn toggle(&mut self) {
@@ -679,6 +701,7 @@ impl App {
                     };
                     self.set_mode(ctx, to);
                 }
+                (false, _, Key::A) if playing_view => self.toggle_analysis(),
                 (_, _, Key::Num0) => self.view = View::default(),
                 (false, _, Key::Minus) => self.nudge_speed(-1),
                 (false, _, Key::Plus | Key::Equals) => self.nudge_speed(1),
@@ -853,6 +876,13 @@ impl App {
         self.click(&ctx, &resp);
         if let (Some(f), Some(pic)) = (self.frame.clone(), self.picture_size()) {
             let place = self.view.place(win, pic);
+            self.analysis.pixel = resp.hover_pos().and_then(|m| {
+                let at = (m.x - area.left(), m.y - area.top());
+                let (u, v) = stored_point(place, at, f.format.turns + self.turns)?;
+                let (w, h) = (f.format.width as usize, f.format.height as usize);
+                let inside = |t: f32, n: usize| ((t * n as f32) as usize).min(n - 1);
+                Some((inside(u, w), inside(v, h)))
+            });
             self.renderer
                 .paint(ui.painter(), area, f, self.turns, place);
             self.subtitles(ui, area, place);
@@ -1151,6 +1181,10 @@ impl App {
             if icon_button(u, Icon::List, "Playlist (Ctrl+L)", self.list_open, true).clicked() {
                 self.list_open = !self.list_open;
             }
+            let on = self.analysis.open;
+            if icon_button(u, Icon::Chart, "Analysis (A)", on, true).clicked() {
+                self.toggle_analysis();
+            }
             if self.is_song {
                 let on = self.cfg.equalizer_on;
                 if icon_button(u, Icon::Equalizer, "Equalizer (Ctrl+E)", on, true).clicked() {
@@ -1169,7 +1203,7 @@ impl App {
                 );
                 crate::panels::subtitle_menu(self, u, &s);
             }
-            if right.width() > 290.0 {
+            if right.width() > 326.0 {
                 let v = if self.cfg.muted { 0.0 } else { self.cfg.volume };
                 let (resp, new) = slider(u, 92.0, v, &[], "Volume");
                 if let Some(n) = new {
@@ -1302,6 +1336,7 @@ impl App {
                     _ => self.open_paths(ctx, v),
                 },
                 Picked::Keep(kind, v) => self.add_to_list(kind, &v),
+                Picked::Note(t) => self.note(t),
                 Picked::Subtitle(s) => self.load_subtitle(Some(s)),
                 Picked::Add(v) => self.add_files(ctx, v),
             }
@@ -1434,6 +1469,9 @@ impl eframe::App for App {
                 .frame(bar)
                 .show_separator_line(false)
                 .show(ctx, |ui| self.controls(ui));
+            if self.analysis.open {
+                self.analysis_panel(ctx);
+            }
             if self.list_open {
                 crate::panels::playlist(self, ctx);
             }
@@ -1542,6 +1580,10 @@ impl App {
             let _ = self.tx.send(Picked::Keep(kind, dirs));
             ctx.request_repaint();
         }
+        if let Some(p) = s.csv.take() {
+            let r = self.table().map(|t| std::fs::write(&p, t.1));
+            s.write(&format!("csv {r:?}"));
+        }
         if settled {
             if let Some(label) = s.state.take() {
                 let e = self.engine.as_ref();
@@ -1555,7 +1597,7 @@ impl App {
                         .sum::<u32>()
                 });
                 s.write(&format!(
-                    "{label}: file={} index={:?} playing={} pos={:.3} picture={number:?} zoom={:.2} centre={:.3},{:.3} speed={:.2} volume={:.2} muted={} mode={} list={} cues={} failed={:?} window={:?} song={} title={:?} length={:.1} {}",
+                    "{label}: file={} index={:?} playing={} pos={:.3} picture={number:?} zoom={:.2} centre={:.3},{:.3} speed={:.2} volume={:.2} muted={} mode={} list={} cues={} failed={:?} window={:?} song={} title={:?} length={:.1} {} {}",
                     self.list.current().map(|p| file_name(p)).unwrap_or_default(),
                     self.list.current_index(),
                     e.is_some_and(Engine::is_playing),
@@ -1579,6 +1621,7 @@ impl App {
                     self.media_state.0,
                     self.info.as_ref().map_or(0.0, |i| i.duration),
                     self.music.describe(),
+                    self.analysis.describe(),
                 ));
             }
         }

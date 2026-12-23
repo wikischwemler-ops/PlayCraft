@@ -36,6 +36,19 @@ Compared with the video part of the reference player, whose functions were taken
 | Two songs without any gap between them | No |
 | Lyrics, ratings, a library sorted by artist | No |
 
+## Analysis
+
+| Function | Status |
+| --- | --- |
+| Values, histogram, waveform and vectorscope of the picture in view | Yes, compared with FFmpeg |
+| Code values and colour of the pixel under the mouse, also zoomed and rotated | Yes, compared with FFmpeg |
+| Every picture of a video measured: brightness, change, picture rate; a click goes there | Yes |
+| Spectrum at the current moment, 2048 to 32768 samples, strongest tone and note | Yes, tested with tones |
+| Spectrogram, loudness and peaks of a whole track; a click goes there | Yes, compared with FFmpeg |
+| Export of each page as CSV | Yes, the save dialog itself was not checked by hand |
+| HDR videos | Built, stored values only, not compared |
+| Sound with more than two channels | Built, not compared |
+
 ## Playback
 
 | Function | Status |

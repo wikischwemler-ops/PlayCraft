@@ -116,6 +116,9 @@ pub fn more_menu(app: &mut App, ui: &Ui, button: &Response) {
                 crate::platform::show_in_folder(p);
             }
         }
+        if entry(ui, "Analysis", "A", app.analysis.open) {
+            app.toggle_analysis();
+        }
         if entry(ui, "Properties...", "Ctrl+I", false) {
             app.dialog = Some(Dialog::Properties);
         }
@@ -825,6 +828,7 @@ fn shortcuts(ui: &mut Ui) {
             "F / Ctrl+M / Ctrl+L",
             "full screen / mini player / playlist",
         ),
+        ("A", "analysis: measured values and graphs"),
         ("Ctrl+O / Ctrl+Shift+O", "open files / play a folder"),
     ]
     .map(|(a, b)| (a, b.to_string()));

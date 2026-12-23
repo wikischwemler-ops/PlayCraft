@@ -1,6 +1,7 @@
 //! PlayCraft - a fast player for videos and music on Windows 11.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod analysis;
 mod app;
 mod icon;
 mod music;

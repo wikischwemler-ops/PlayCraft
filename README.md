@@ -17,6 +17,12 @@ A fast player for videos and music on Windows 11, written in Rust.
 ![The equalizer with the spectrum above its sliders](docs/images/equalizer.png)
 *The equalizer: ten bands, each under the part of the sound it changes.*
 
+![A paused video with its measured values, histogram, waveform and vectorscope](docs/images/analysis-picture.png)
+*Analysis of a picture: code values, histogram, waveform, vectorscope and the pixel under the mouse.*
+
+![A song with spectrogram and loudness over time](docs/images/analysis-sound.png)
+*Analysis of a song: spectrogram, loudness and peaks of the whole track.*
+
 ## What it does
 
 - **Picture by picture.** While paused, every notch of the mouse wheel is exactly one picture, forward or back. Over the timeline this works while playing too, and pulling with the wheel button held moves the video just as finely.
@@ -25,6 +31,7 @@ A fast player for videos and music on Windows 11, written in Rust.
 - **Speed slider** from 0.1x to 4x; voices keep their pitch.
 - **Music** (MP3, M4A, AAC, FLAC, WAV, WMA, OGG, Opus) with title, artist and cover, whole folders with their subfolders, and it goes on while the window is minimised.
 - **Live spectrum (FFT) and equalizer** with ten bands and presets. The spectrum shows the sound after the equalizer, so you see what a slider does.
+- **Analysis** of videos and music with calibrated values, graphs and export as CSV: histogram, waveform, vectorscope, sharpness, change between pictures, real picture rate; frequencies in dBFS, spectrogram, loudness after ITU-R BS.1770 / EBU R 128, true peak, correlation. See [docs/analysis.md](docs/analysis.md).
 - Subtitles (.srt, .vtt), sound tracks, shuffle, repeat, full screen, mini player, rotate, media keys.
 - Looks for new versions on GitHub and installs them after a click.
 
@@ -45,6 +52,7 @@ The full list, with everything that is still missing: [docs/features.md](docs/fe
 | Left / Right | 10 seconds back / 30 seconds forward |
 | Page Up / Page Down | previous / next |
 | `-` / `+` / Backspace | slower / faster / normal speed |
+| A | analysis: measured values and graphs |
 | F / Ctrl+M / Ctrl+L / Ctrl+E | full screen / mini player / playlist / equalizer |
 
 All of them are in the player under *Keyboard and mouse* (F1).

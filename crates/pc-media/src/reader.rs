@@ -4,6 +4,7 @@
 //! converted to RGB on the graphics card when they are drawn.
 
 use anyhow::{bail, Context, Result};
+use pc_core::picture::Planes;
 use std::path::Path;
 use std::sync::{Arc, Mutex, Once};
 use windows::core::{Interface, GUID, HSTRING, PROPVARIANT};
@@ -14,6 +15,7 @@ use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 
 const FIRST_VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+const FIRST_AUDIO: u32 = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
 const ALL_STREAMS: u32 = MF_SOURCE_READER_ALL_STREAMS.0 as u32;
 const MEDIA_SOURCE: u32 = MF_SOURCE_READER_MEDIASOURCE.0 as u32;
 const EOS: u32 = MF_SOURCE_READERF_ENDOFSTREAM.0 as u32;
@@ -49,6 +51,17 @@ pub enum Matrix {
     Bt601,
     Bt709,
     Bt2020,
+}
+
+impl Matrix {
+    /// Shares of Cr in red, Cb in green, Cr in green (both taken off), Cb in blue.
+    pub fn shares(self) -> [f32; 4] {
+        match self {
+            Matrix::Bt601 => [1.402, 0.344_136, 0.714_136, 1.772],
+            Matrix::Bt709 => [1.5748, 0.187_324, 0.468_124, 1.8556],
+            Matrix::Bt2020 => [1.4746, 0.164_553, 0.571_353, 1.8814],
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +101,32 @@ impl Format {
         } else {
             (w, h)
         }
+    }
+
+    /// Code values of black and white in the luma.
+    pub fn limits(&self) -> (u16, u16) {
+        match (self.full_range, self.ten_bit) {
+            (false, false) => (16, 235),
+            (false, true) => (64, 940),
+            (true, false) => (0, 255),
+            (true, true) => (0, 1023),
+        }
+    }
+
+    /// Red, green and blue as stored, 0 to 1 between black and white. Nothing is
+    /// cut off, and HDR is not converted.
+    pub fn rgb(&self, [y, cb, cr]: [u16; 3]) -> [f32; 3] {
+        let (black, white) = self.limits();
+        let unit = if self.ten_bit { 4.0 } else { 1.0 };
+        let y = (f32::from(y) - f32::from(black)) / f32::from(white - black);
+        let c = if self.full_range {
+            f32::from(white)
+        } else {
+            224.0 * unit
+        };
+        let [cb, cr] = [cb, cr].map(|v| (f32::from(v) - 128.0 * unit) / c);
+        let m = self.matrix.shares();
+        [y + m[0] * cr, y - m[1] * cb - m[2] * cr, y + m[3] * cb]
     }
 
     pub fn frame_bytes(&self) -> usize {
@@ -130,6 +169,15 @@ impl Frame {
     }
     pub fn end(&self) -> i64 {
         self.time + self.duration
+    }
+    pub fn planes(&self) -> Planes<'_> {
+        Planes {
+            luma: self.luma(),
+            chroma: self.chroma(),
+            width: self.format.width as usize,
+            height: self.format.height as usize,
+            ten_bit: self.format.ten_bit,
+        }
     }
 }
 
@@ -667,6 +715,8 @@ pub struct AudioReader {
     /// Length of the file in 100 ns, 0 if unknown.
     pub duration: i64,
     pub codec: String,
+    pub rate: u32,
+    pub channels: usize,
 }
 
 /// Whether the file has a video track, readable or not.
@@ -716,13 +766,24 @@ pub fn audio_tracks(path: &Path) -> Vec<(u32, String)> {
 impl AudioReader {
     /// Opens the first sound track.
     pub fn open_first(path: &Path) -> Result<AudioReader> {
-        Self::open(path, MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32)
+        Self::open(path, FIRST_AUDIO)
     }
 
     pub fn open(path: &Path, stream: u32) -> Result<AudioReader> {
+        Self::open_as(path, stream, Some((RATE, CHANNELS as u32)))
+    }
+
+    /// Rate and channels stay as in the file, for measuring. Without `stream` the
+    /// first track.
+    pub fn open_unchanged(path: &Path, stream: Option<u32>) -> Result<AudioReader> {
+        Self::open_as(path, stream.unwrap_or(FIRST_AUDIO), None)
+    }
+
+    fn open_as(path: &Path, stream: u32, to: Option<(u32, u32)>) -> Result<AudioReader> {
         init_thread()?;
         let reader = open_reader(path, None, true)?;
         let codec;
+        let (rate, channels);
         // SAFETY: media type calls on the selected stream.
         unsafe {
             let native = reader
@@ -734,17 +795,24 @@ impl AudioReader {
             t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
             t.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_Float)?;
             t.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 32)?;
-            t.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, RATE)?;
-            t.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, CHANNELS as u32)?;
+            if let Some((rate, channels)) = to {
+                t.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, rate)?;
+                t.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, channels)?;
+            }
             reader
                 .SetCurrentMediaType(stream, None, &t)
                 .context("Windows has no decoder for the sound")?;
+            let now = reader.GetCurrentMediaType(stream)?;
+            rate = now.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND)?;
+            channels = now.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS)? as usize;
         }
         Ok(AudioReader {
             duration: duration_of(&reader),
             reader,
             stream,
             codec,
+            rate,
+            channels,
         })
     }
 
