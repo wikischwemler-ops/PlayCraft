@@ -28,6 +28,8 @@ pub const MIN_SIZE: Vec2 = Vec2::new(480.0, 320.0);
 const MIN_MINI: Vec2 = Vec2::new(320.0, 180.0);
 /// Widest the row of buttons gets; the timeline above uses the whole window.
 const CONTROLS_WIDTH: f32 = 1000.0;
+/// Way of the mouse for one picture when pulling with the wheel button.
+const FINE_DRAG: f32 = 8.0;
 const HIDE_AFTER: Duration = Duration::from_millis(2500);
 
 pub enum Picked {
@@ -88,8 +90,8 @@ pub struct App {
     media: Option<MediaControls>,
     media_state: (Option<PathBuf>, bool),
     awake: bool,
-    /// Parts of a wheel notch from fine touchpads and wheels.
-    wheel: f32,
+    /// Part of a picture left over from fine wheels, touchpads and pulling.
+    fine: f32,
     scrub_playing: Option<bool>,
     /// A single click plays or pauses only if no second click follows.
     click_at: Option<Instant>,
@@ -144,7 +146,7 @@ impl App {
             media,
             media_state: (None, false),
             awake: false,
-            wheel: 0.0,
+            fine: 0.0,
             scrub_playing: None,
             click_at: None,
             menu_open: false,
@@ -548,28 +550,10 @@ impl App {
     /// The wheel over the picture: zoom with Ctrl, single pictures while paused,
     /// volume while playing.
     fn wheel(&mut self, ctx: &egui::Context, area: Rect) {
-        let events: Vec<(egui::MouseWheelUnit, f32, bool)> = ctx.input(|i| {
-            i.events
-                .iter()
-                .filter_map(|e| match e {
-                    egui::Event::MouseWheel {
-                        unit,
-                        delta,
-                        modifiers,
-                    } => Some((*unit, delta.y, modifiers.ctrl || i.modifiers.ctrl)),
-                    _ => None,
-                })
-                .collect()
-        });
         let Some(mouse) = ctx.pointer_latest_pos() else {
             return;
         };
-        for (unit, dy, ctrl) in events {
-            let notches = match unit {
-                egui::MouseWheelUnit::Line => dy,
-                egui::MouseWheelUnit::Point => dy / 50.0,
-                egui::MouseWheelUnit::Page => dy * 3.0,
-            };
+        for (notches, ctrl) in wheel_notches(ctx) {
             if ctrl {
                 if let Some(pic) = self.picture_size() {
                     let at = mouse - area.min;
@@ -577,24 +561,52 @@ impl App {
                     self.view
                         .zoom_at(1.2f32.powf(notches), (at.x, at.y), win, pic);
                 }
-                continue;
-            }
-            if self.engine.as_ref().is_some_and(Engine::is_playing) {
-                self.wheel = 0.0;
+            } else if self.engine.as_ref().is_some_and(Engine::is_playing) {
+                self.fine = 0.0;
                 self.change_volume(notches * 0.05);
-                continue;
+            } else {
+                self.wheel_step(notches);
             }
-            if self.wheel.signum() != notches.signum() {
-                self.wheel = 0.0;
+        }
+    }
+
+    fn wheel_step(&mut self, notches: f32) {
+        // towards you goes forward, like scrolling down a page
+        let dir = if self.cfg.wheel_reversed { 1.0 } else { -1.0 };
+        self.fine_step(notches * dir);
+    }
+
+    /// Moves by pictures, a running video stops. Parts of a picture add up.
+    fn fine_step(&mut self, pictures: f32) {
+        if pictures == 0.0 {
+            return;
+        }
+        if let Some(e) = &self.engine {
+            e.pause();
+        }
+        if self.fine.signum() != pictures.signum() {
+            self.fine = 0.0;
+        }
+        self.fine += pictures;
+        let whole = self.fine.trunc();
+        self.fine -= whole;
+        if whole != 0.0 {
+            self.step(whole as i64);
+        }
+    }
+
+    /// Pulling with the wheel button held moves the video finely.
+    fn fine_drag(&mut self, resp: &egui::Response) {
+        let middle = egui::PointerButton::Middle;
+        if resp.drag_started_by(middle) {
+            self.fine = 0.0;
+            if let Some(e) = &self.engine {
+                e.pause();
             }
-            self.wheel += notches;
-            let whole = self.wheel.trunc();
-            self.wheel -= whole;
-            if whole != 0.0 {
-                // towards you goes forward, like scrolling down a page
-                let dir = if self.cfg.wheel_reversed { 1 } else { -1 };
-                self.step(whole as i64 * dir);
-            }
+        }
+        if resp.dragged_by(middle) {
+            self.fine_step(resp.drag_delta().x / FINE_DRAG);
+            resp.ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
         }
     }
 
@@ -611,15 +623,17 @@ impl App {
         if resp.contains_pointer() && self.dialog.is_none() {
             self.wheel(&ctx, area);
         }
+        self.fine_drag(&resp);
         let win = (area.width(), area.height());
         let zoomed = !self.view.is_reset();
         if let Some(pic) = self.picture_size() {
             self.view.clamp(win, pic);
-            if resp.dragged() && zoomed {
+            if resp.dragged_by(egui::PointerButton::Primary) && zoomed {
                 let d = resp.drag_delta();
                 self.view.pan(d.x, d.y, win, pic);
                 ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
-            } else if resp.drag_started() && self.mode == Mode::Mini {
+            } else if resp.drag_started_by(egui::PointerButton::Primary) && self.mode == Mode::Mini
+            {
                 ctx.send_viewport_cmd(ViewportCommand::StartDrag);
             }
         }
@@ -795,21 +809,29 @@ impl App {
             top.rect_filled(b, 4.0, theme::RAISED);
             top.galley(b.min + Vec2::new(6.0, 3.0), g, theme::TEXT);
         }
+        let left = egui::PointerButton::Primary;
         // while dragging the video stands still and follows the mouse
-        if resp.drag_started() {
+        if resp.drag_started_by(left) {
             self.scrub_playing = Some(playing);
             e.pause();
         }
-        if resp.dragged() || resp.clicked() {
+        if resp.dragged_by(left) || resp.clicked() {
             if let Some(p) = resp.interact_pointer_pos() {
-                if resp.clicked() || resp.drag_delta() != Vec2::ZERO || resp.drag_started() {
+                if resp.clicked() || resp.drag_delta() != Vec2::ZERO || resp.drag_started_by(left) {
                     e.seek(at(p));
                 }
             }
         }
-        if resp.drag_stopped() && self.scrub_playing.take() == Some(true) {
+        if resp.drag_stopped_by(left) && self.scrub_playing.take() == Some(true) {
             e.play();
         }
+        // finely: one picture per notch, also out of the running video
+        if resp.contains_pointer() && self.dialog.is_none() {
+            for (notches, _) in wheel_notches(ui.ctx()) {
+                self.wheel_step(notches);
+            }
+        }
+        self.fine_drag(&resp);
     }
 
     fn controls(&mut self, ui: &mut Ui) {
@@ -1305,6 +1327,30 @@ impl App {
         }
         self.script = Some(s);
     }
+}
+
+/// Turns of the wheel in this update, in notches, and whether Ctrl was held.
+fn wheel_notches(ctx: &egui::Context) -> Vec<(f32, bool)> {
+    ctx.input(|i| {
+        i.events
+            .iter()
+            .filter_map(|e| match e {
+                egui::Event::MouseWheel {
+                    unit,
+                    delta,
+                    modifiers,
+                } => {
+                    let notches = match unit {
+                        egui::MouseWheelUnit::Line => delta.y,
+                        egui::MouseWheelUnit::Point => delta.y / 50.0,
+                        egui::MouseWheelUnit::Page => delta.y * 3.0,
+                    };
+                    Some((notches, modifiers.ctrl || i.modifiers.ctrl))
+                }
+                _ => None,
+            })
+            .collect()
+    })
 }
 
 pub fn speed_text(v: f64) -> String {

@@ -2,7 +2,8 @@
 //! `PLAYCRAFT_SCRIPT=<file>` names the script; states go to `<file>.log`.
 //!
 //! Commands, one per line: `wait <ms>`, `move x y`, `click x y`, `double x y`,
-//! `drag x1 y1 x2 y2`, `wheel <notches>`, `zoom <notches>` (wheel with Ctrl),
+//! `drag x1 y1 x2 y2`,
+//! `mdrag` (the same with the wheel button), `wheel <notches>`, `zoom <notches>` (wheel with Ctrl),
 //! `key <name> [ctrl] [shift]`, `size w h`, `state <label>`, `shot <file.png>`, `quit`.
 
 use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2, Vec2, ViewportCommand};
@@ -46,10 +47,10 @@ impl Script {
         let _ = std::fs::write(&self.log_path, &self.log);
     }
 
-    fn button(&self, pressed: bool) -> Event {
+    fn button(&self, pressed: bool, button: PointerButton) -> Event {
         Event::PointerButton {
             pos: self.mouse,
-            button: PointerButton::Primary,
+            button,
             pressed,
             modifiers: Modifiers::NONE,
         }
@@ -96,20 +97,27 @@ impl Script {
                 self.mouse = Pos2::new(n(1), n(2));
                 self.queued.push_back(vec![Event::PointerMoved(self.mouse)]);
                 for _ in 0..if c == "double" { 2 } else { 1 } {
-                    self.queued.push_back(vec![self.button(true)]);
-                    self.queued.push_back(vec![self.button(false)]);
+                    self.queued
+                        .push_back(vec![self.button(true, PointerButton::Primary)]);
+                    self.queued
+                        .push_back(vec![self.button(false, PointerButton::Primary)]);
                 }
             }
-            "drag" => {
+            c @ ("drag" | "mdrag") => {
+                let button = if c == "drag" {
+                    PointerButton::Primary
+                } else {
+                    PointerButton::Middle
+                };
                 let (a, b) = (Pos2::new(n(1), n(2)), Pos2::new(n(3), n(4)));
                 self.mouse = a;
                 self.queued.push_back(vec![Event::PointerMoved(a)]);
-                self.queued.push_back(vec![self.button(true)]);
+                self.queued.push_back(vec![self.button(true, button)]);
                 for i in 1..=20 {
                     self.mouse = a.lerp(b, i as f32 / 20.0);
                     self.queued.push_back(vec![Event::PointerMoved(self.mouse)]);
                 }
-                self.queued.push_back(vec![self.button(false)]);
+                self.queued.push_back(vec![self.button(false, button)]);
             }
             c @ ("wheel" | "zoom") => {
                 let modifiers = if c == "zoom" {

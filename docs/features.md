@@ -9,6 +9,8 @@ Compared with the video part of the reference player, whose functions were taken
 | Function | Status |
 | --- | --- |
 | Paused: one wheel notch is one picture, both ways | Yes |
+| Wheel over the timeline: one picture, also out of the running video | Yes |
+| Pulling with the wheel button held: one picture every 8 points | Yes |
 | Ctrl + wheel zooms at the mouse, drag moves, double-click resets | Yes |
 | Play a folder, sorted by name (1, 2, 10), next one opened in advance, unplayable files skipped | Yes |
 | Switch between videos in a list | Yes |

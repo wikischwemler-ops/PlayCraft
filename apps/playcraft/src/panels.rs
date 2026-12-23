@@ -618,6 +618,8 @@ fn properties(app: &App, ui: &mut Ui) {
 fn shortcuts(ui: &mut Ui) {
     let rows = [
         ("Wheel while paused", "one picture back or forward"),
+        ("Wheel over the timeline", "one picture, stops the video"),
+        ("Pull with the wheel button", "move the video finely"),
         ("Ctrl + wheel", "zoom at the mouse"),
         ("Drag while zoomed", "move the picture"),
         ("Double-click", "reset the zoom, otherwise full screen"),
