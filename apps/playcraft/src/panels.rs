@@ -196,6 +196,19 @@ pub fn playlist(app: &mut App, ctx: &egui::Context) {
                 }
             });
             ui.add_space(4.0);
+            if !app.cfg.recent_folders.is_empty() {
+                ui.label(RichText::new("Folders").color(theme::MUTED));
+                egui::ScrollArea::vertical()
+                    .id_salt("folders")
+                    .max_height((ui.available_height() * 0.35).max(70.0))
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        folders(app, ui);
+                    });
+                ui.add_space(6.0);
+                ui.label(RichText::new("Videos").color(theme::MUTED));
+            }
             let current = app.list.current_index();
             let names: Vec<(PathBuf, String)> = app
                 .list
@@ -359,31 +372,28 @@ pub fn home(app: &mut App, ctx: &egui::Context) {
                             }
                         }
                     });
-                    for (title, icon, list) in [
-                        (
-                            "Recent folders",
-                            Icon::Folder,
-                            app.cfg.recent_folders.clone(),
-                        ),
-                        ("Recent videos", Icon::Film, app.cfg.recent_files.clone()),
-                    ] {
-                        if list.is_empty() {
-                            continue;
-                        }
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    let title = |ui: &mut Ui, t: &str| {
                         ui.add_space(24.0);
-                        ui.label(RichText::new(title).font(theme::strong(16.0)));
-                        ui.add_space(4.0);
-                        for p in list {
-                            if recent(ui, icon, &p) {
-                                open = Some(p);
-                            }
-                        }
+                        ui.label(RichText::new(t).font(theme::strong(16.0)));
+                        ui.add_space(6.0);
+                    };
+                    if !app.cfg.recent_folders.is_empty() {
+                        title(ui, "Folders");
+                        folders(app, ui);
                     }
                     if !app.cfg.recent_files.is_empty() {
+                        title(ui, "Recent videos");
+                        for p in app.cfg.recent_files.clone() {
+                            match recent(ui, Icon::Film, &p, false) {
+                                Some(Pick::Remove) => app.cfg.recent_files.retain(|x| *x != p),
+                                Some(_) => open = Some(p),
+                                None => {}
+                            }
+                        }
                         ui.add_space(12.0);
-                        if ui.link("Clear this list").clicked() {
+                        if ui.link("Clear the recent videos").clicked() {
                             app.cfg.recent_files.clear();
-                            app.cfg.recent_folders.clear();
                         }
                     }
                 });
@@ -392,38 +402,55 @@ pub fn home(app: &mut App, ctx: &egui::Context) {
         if p.exists() {
             app.open_paths(ctx, vec![p]);
         } else {
-            app.cfg.recent_files.retain(|x| *x != p);
-            app.cfg.recent_folders.retain(|x| *x != p);
+            app.note("This video is not there any more");
         }
     }
 }
 
-fn recent(ui: &mut Ui, icon: Icon, p: &Path) -> bool {
+#[derive(Clone, Copy, PartialEq)]
+enum Pick {
+    Open,
+    Add,
+    Remove,
+}
+
+/// A remembered folder or video, with a cross to take it out of the list.
+fn recent(ui: &mut Ui, icon: Icon, p: &Path, now: bool) -> Option<Pick> {
     let (r, resp) = ui.allocate_exact_size(
-        Vec2::new(ui.available_width().min(760.0), 36.0),
+        Vec2::new(ui.available_width().min(760.0), 32.0),
         Sense::click(),
     );
     let name = file_name(p);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name));
-    if resp.hovered() || resp.has_focus() {
+    let cross = egui::Rect::from_min_max(Pos2::new(r.right() - 32.0, r.top()), r.max);
+    let del = ui.interact(cross, resp.id.with("remove"), Sense::click());
+    let tip = format!("Remove {name} from this list, the files stay");
+    del.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &tip));
+    if now {
+        ui.painter().rect_filled(r, 6.0, theme::DEEP);
+    } else if resp.hovered() || resp.has_focus() || del.hovered() {
         ui.painter().rect_filled(r, 6.0, theme::RAISED);
     }
+    let col = if now { theme::ACCENT } else { theme::TEXT };
+    let at = r.left_center() + Vec2::new(16.0, 0.0);
     theme::paint(
         ui.painter(),
         icon,
-        r.left_center() + Vec2::new(18.0, 0.0),
-        18.0,
-        theme::MUTED,
+        at,
+        17.0,
+        if now { col } else { theme::MUTED },
     );
-    let clip = ui.painter().with_clip_rect(r.shrink2(Vec2::new(8.0, 0.0)));
+    let text = egui::Rect::from_min_max(r.min, cross.left_bottom());
+    let clip = ui.painter().with_clip_rect(text);
     let used = clip.text(
-        r.left_center() + Vec2::new(38.0, 0.0),
+        r.left_center() + Vec2::new(34.0, 0.0),
         Align2::LEFT_CENTER,
         &name,
         FontId::proportional(14.0),
-        theme::TEXT,
+        col,
     );
-    if let Some(dir) = p.parent() {
+    // the narrow list beside the video has room for names only, see the tooltip
+    if let Some(dir) = p.parent().filter(|_| r.width() > 520.0) {
         clip.text(
             Pos2::new(used.right() + 12.0, r.center().y),
             Align2::LEFT_CENTER,
@@ -432,7 +459,57 @@ fn recent(ui: &mut Ui, icon: Icon, p: &Path) -> bool {
             theme::MUTED,
         );
     }
-    resp.clicked()
+    let stroke = egui::Stroke::new(
+        1.6_f32,
+        if del.hovered() {
+            theme::DANGER
+        } else {
+            theme::MUTED
+        },
+    );
+    let (c, d) = (cross.center(), 4.0);
+    for s in [-1.0, 1.0] {
+        ui.painter()
+            .line_segment([c + Vec2::new(-d, -d * s), c + Vec2::new(d, d * s)], stroke);
+    }
+    let mut pick = resp.clicked().then_some(Pick::Open);
+    if del.clicked() {
+        pick = Some(Pick::Remove);
+    }
+    del.on_hover_text(tip);
+    let resp = resp.on_hover_text(p.display().to_string());
+    resp.context_menu(|ui| {
+        let folder = icon == Icon::Folder;
+        for (text, what, there) in [
+            ("Play", Pick::Open, true),
+            ("Add to the playlist", Pick::Add, folder),
+            ("Remove from this list", Pick::Remove, true),
+        ] {
+            if there && ui.button(text).clicked() {
+                pick = Some(what);
+                ui.close_menu();
+            }
+        }
+    });
+    pick
+}
+
+/// The folders played so far; they stay until the user removes them.
+fn folders(app: &mut App, ui: &mut Ui) {
+    let ctx = ui.ctx().clone();
+    let mut done = None;
+    for p in &app.cfg.recent_folders {
+        let now = !app.home && app.current_folder() == Some(p);
+        if let Some(what) = recent(ui, Icon::Folder, p, now) {
+            done = Some((p.clone(), what));
+        }
+    }
+    match done {
+        Some((p, Pick::Open)) => app.open_folder(&ctx, &p),
+        Some((p, Pick::Add)) => app.add_folder(&ctx, &p),
+        Some((p, Pick::Remove)) => app.cfg.recent_folders.retain(|x| *x != p),
+        None => {}
+    }
 }
 
 fn logo(ctx: &egui::Context) -> egui::TextureHandle {

@@ -8,7 +8,7 @@ use crate::video::Renderer;
 use eframe::egui::{
     self, Align2, Color32, FontId, Key, Pos2, Rect, Sense, Stroke, Ui, Vec2, ViewportCommand,
 };
-use pc_core::config::{remember, Config};
+use pc_core::config::{keep_folder, remember, Config};
 use pc_core::playlist::{self, file_name, Playlist, Repeat};
 use pc_core::subtitles::{self, Cue};
 use pc_core::time::{clock, clock_ms};
@@ -35,7 +35,7 @@ const HIDE_AFTER: Duration = Duration::from_millis(2500);
 pub enum Picked {
     Files(Vec<PathBuf>),
     Add(Vec<PathBuf>),
-    Folder(PathBuf),
+    Folders(Vec<PathBuf>),
     Subtitle(PathBuf),
 }
 
@@ -169,6 +169,12 @@ impl App {
         self.note = Some((text.into(), Instant::now()));
     }
 
+    fn save(&mut self) {
+        self.cfg.merge_folders(&self.saved, &self.cfg_path);
+        let _ = self.cfg.save(&self.cfg_path);
+        self.saved = self.cfg.clone();
+    }
+
     fn gains(&self) -> [f32; 10] {
         if self.cfg.equalizer_on {
             self.cfg.equalizer
@@ -213,16 +219,19 @@ impl App {
             self.auto_next = false;
             return self.open_current(ctx, true);
         }
-        let mut files = Vec::new();
-        for p in paths {
-            if p.is_dir() {
-                files.extend(playlist::videos_in(&p).unwrap_or_default());
-            } else if playlist::is_video(&p) {
-                files.push(p);
+        // single files by name, whole folders after them, each in its own order
+        let (dirs, mut files): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| p.is_dir());
+        files.retain(|p| playlist::is_video(p));
+        files.sort_by(|a, b| playlist::natural_cmp(&file_name(a), &file_name(b)));
+        for d in dirs.iter().rev() {
+            if playlist::videos_in(d).is_ok_and(|v| !v.is_empty()) {
+                keep_folder(&mut self.cfg.recent_folders, d);
             }
         }
+        for d in &dirs {
+            files.extend(playlist::videos_in(d).unwrap_or_default());
+        }
         if !files.is_empty() {
-            files.sort_by(|a, b| playlist::natural_cmp(&file_name(a), &file_name(b)));
             self.chosen = false;
             self.list.set(files, 0);
             self.auto_next = true;
@@ -235,7 +244,7 @@ impl App {
         match playlist::videos_in(dir) {
             Ok(v) if !v.is_empty() => {
                 self.chosen = false;
-                remember(&mut self.cfg.recent_folders, dir);
+                keep_folder(&mut self.cfg.recent_folders, dir);
                 self.list.set(v, 0);
                 self.auto_next = true;
                 self.list_open = true;
@@ -244,6 +253,33 @@ impl App {
             Ok(_) => self.note("There are no videos in this folder"),
             Err(e) => self.note(format!("Cannot read the folder: {e}")),
         }
+    }
+
+    fn add_files(&mut self, ctx: &egui::Context, files: Vec<PathBuf>) {
+        let first = self.list.is_empty();
+        self.list.add(files);
+        self.auto_next = true;
+        self.upcoming = None;
+        if first {
+            self.open_current(ctx, true);
+        }
+    }
+
+    /// Puts the videos of a folder behind the current playlist.
+    pub fn add_folder(&mut self, ctx: &egui::Context, dir: &Path) {
+        match playlist::videos_in(dir) {
+            Ok(v) if !v.is_empty() => {
+                self.note(format!("{} videos added", v.len()));
+                self.add_files(ctx, v);
+            }
+            Ok(_) => self.note("There are no videos in this folder"),
+            Err(e) => self.note(format!("Cannot read the folder: {e}")),
+        }
+    }
+
+    /// Folder of the current video.
+    pub fn current_folder(&self) -> Option<&Path> {
+        self.list.current()?.parent()
     }
 
     pub fn open_current(&mut self, ctx: &egui::Context, play: bool) {
@@ -343,8 +379,8 @@ impl App {
     pub fn pick_folder(&self, ctx: &egui::Context) {
         self.dialog(ctx, |d| {
             d.set_title("Play a folder")
-                .pick_folder()
-                .map(Picked::Folder)
+                .pick_folders()
+                .map(Picked::Folders)
         });
     }
 
@@ -690,38 +726,27 @@ impl App {
         }
         if zoomed {
             let label = format!("{:.0} %", self.view.zoom * 100.0);
-            self.badge(
-                ui,
+            badge(
+                ui.painter(),
                 area.right_top() + Vec2::new(-14.0, 14.0),
                 Align2::RIGHT_TOP,
                 &label,
             );
         }
-        if let Some((t, at)) = &self.note {
-            let left = Duration::from_millis(1800).saturating_sub(at.elapsed());
-            if left.is_zero() {
-                self.note = None;
-            } else {
-                self.badge(
-                    ui,
-                    area.center_top() + Vec2::new(0.0, 14.0),
-                    Align2::CENTER_TOP,
-                    &t.clone(),
-                );
-                ctx.request_repaint_after(left);
-            }
-        }
     }
 
-    fn badge(&self, ui: &Ui, at: Pos2, align: Align2, text: &str) {
-        let g = ui
-            .painter()
-            .layout_no_wrap(text.into(), FontId::proportional(14.0), theme::TEXT);
-        let r = align.anchor_size(at, g.size() + Vec2::new(20.0, 10.0));
-        ui.painter()
-            .rect_filled(r, 6.0, Color32::from_black_alpha(190));
-        ui.painter()
-            .galley(r.min + Vec2::new(10.0, 5.0), g, theme::TEXT);
+    /// Short message at the top, on every page.
+    fn toast(&mut self, ctx: &egui::Context) {
+        let Some((t, at)) = &self.note else { return };
+        let left = Duration::from_millis(1800).saturating_sub(at.elapsed());
+        if left.is_zero() {
+            self.note = None;
+            return;
+        }
+        let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, "note".into()));
+        let at = ctx.screen_rect().center_top() + Vec2::new(0.0, 14.0);
+        badge(&p, at, Align2::CENTER_TOP, t);
+        ctx.request_repaint_after(left);
     }
 
     fn subtitles(&self, ui: &Ui, area: Rect, place: pc_core::view::Area) {
@@ -1066,17 +1091,12 @@ impl App {
         while let Ok(p) = self.rx.try_recv() {
             match p {
                 Picked::Files(v) => self.open_paths(ctx, v),
-                Picked::Folder(d) => self.open_folder(ctx, &d),
+                Picked::Folders(v) => match v.as_slice() {
+                    [one] => self.open_folder(ctx, one),
+                    _ => self.open_paths(ctx, v),
+                },
                 Picked::Subtitle(s) => self.load_subtitle(Some(s)),
-                Picked::Add(v) => {
-                    let first = self.list.is_empty();
-                    self.list.add(v);
-                    self.auto_next = true;
-                    self.upcoming = None;
-                    if first {
-                        self.open_current(ctx, true);
-                    }
-                }
+                Picked::Add(v) => self.add_files(ctx, v),
             }
         }
         let dropped: Vec<PathBuf> = ctx.input(|i| {
@@ -1239,6 +1259,7 @@ impl eframe::App for App {
             }
         }
         crate::panels::dialogs(self, ctx);
+        self.toast(ctx);
         self.menu_open = ctx.memory(|m| m.any_popup_open());
         if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
             let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, "drop".into()));
@@ -1269,16 +1290,21 @@ impl eframe::App for App {
         );
         if playing || !settled {
             ctx.request_repaint();
-        } else if self.cfg != self.saved && !ctx.is_using_pointer() {
-            let _ = self.cfg.save(&self.cfg_path);
-            self.saved = self.cfg.clone();
+        }
+        // folders at once, the rest when nothing moves
+        let folders = self.cfg.recent_folders != self.saved.recent_folders;
+        let calm = !playing && settled && !ctx.is_using_pointer();
+        if folders || (calm && self.cfg != self.saved) {
+            self.save();
         }
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.stats
             .write(self.engine.as_ref().map_or(0, Engine::dropped));
-        let _ = self.cfg.save(&self.cfg_path);
+        if self.cfg != self.saved {
+            self.save();
+        }
     }
 }
 
@@ -1351,6 +1377,13 @@ fn wheel_notches(ctx: &egui::Context) -> Vec<(f32, bool)> {
             })
             .collect()
     })
+}
+
+fn badge(p: &egui::Painter, at: Pos2, align: Align2, text: &str) {
+    let g = p.layout_no_wrap(text.into(), FontId::proportional(14.0), theme::TEXT);
+    let r = align.anchor_size(at, g.size() + Vec2::new(20.0, 10.0));
+    p.rect_filled(r, 6.0, Color32::from_black_alpha(190));
+    p.galley(r.min + Vec2::new(10.0, 5.0), g, theme::TEXT);
 }
 
 pub fn speed_text(v: f64) -> String {

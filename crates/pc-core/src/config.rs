@@ -21,6 +21,7 @@ pub struct Config {
     pub wheel_reversed: bool,
     pub check_updates: bool,
     pub recent_files: Vec<PathBuf>,
+    /// Folders the user played, newest first; they stay until removed by hand.
     pub recent_folders: Vec<PathBuf>,
 }
 
@@ -50,7 +51,26 @@ pub fn remember(list: &mut Vec<PathBuf>, p: &Path) {
     list.truncate(MAX_RECENT);
 }
 
+/// Adds a folder on top. One that is there keeps its place, and none is dropped.
+pub fn keep_folder(list: &mut Vec<PathBuf>, p: &Path) {
+    if !list.iter().any(|x| x == p) {
+        list.insert(0, p.to_path_buf());
+    }
+}
+
 impl Config {
+    /// Takes over the folders another window has saved since `base` was read,
+    /// without undoing what was added or removed here.
+    pub fn merge_folders(&mut self, base: &Config, path: &Path) {
+        let mut all = Config::load(path).recent_folders;
+        let (old, new) = (&base.recent_folders, &self.recent_folders);
+        all.retain(|p| new.contains(p) || !old.contains(p));
+        for p in new.iter().rev().filter(|p| !old.contains(p)) {
+            keep_folder(&mut all, p);
+        }
+        self.recent_folders = all;
+    }
+
     /// `PLAYCRAFT_CONFIG` names another file, for tests and demos.
     pub fn default_path() -> PathBuf {
         std::env::var_os("PLAYCRAFT_CONFIG").map_or_else(
@@ -112,6 +132,34 @@ mod tests {
         assert_eq!(Config::load(&p).volume, 1.0);
         std::fs::write(&p, "nonsense").unwrap();
         assert_eq!(Config::load(&p), Config::default());
+        std::fs::remove_file(&p).unwrap();
+    }
+
+    #[test]
+    fn folders_stay_and_windows_do_not_undo_each_other() {
+        let p = std::env::temp_dir().join(format!("playcraft-dirs-{}.json", std::process::id()));
+        let mut start = Config::default();
+        for i in 0..40 {
+            keep_folder(&mut start.recent_folders, Path::new(&format!("{i}")));
+        }
+        keep_folder(&mut start.recent_folders, Path::new("3"));
+        assert_eq!(start.recent_folders.len(), 40);
+        assert_eq!(start.recent_folders[0], Path::new("39"));
+        start.save(&p).unwrap();
+        // two windows with the same start: one adds, the other removes and adds
+        let (mut a, mut b) = (start.clone(), start.clone());
+        keep_folder(&mut a.recent_folders, Path::new("a"));
+        a.merge_folders(&start, &p);
+        a.save(&p).unwrap();
+        b.recent_folders.retain(|x| x != Path::new("5"));
+        keep_folder(&mut b.recent_folders, Path::new("b"));
+        b.merge_folders(&start, &p);
+        assert_eq!(b.recent_folders.len(), 41);
+        assert_eq!(
+            b.recent_folders[..2],
+            [PathBuf::from("b"), PathBuf::from("a")]
+        );
+        assert!(!b.recent_folders.contains(&PathBuf::from("5")));
         std::fs::remove_file(&p).unwrap();
     }
 }
