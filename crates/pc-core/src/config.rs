@@ -1,6 +1,6 @@
 //! Settings and recent files, stored as JSON in the user's profile.
 
-use crate::playlist::Repeat;
+use crate::playlist::{Kind, Repeat};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -21,7 +21,12 @@ pub struct Config {
     pub wheel_reversed: bool,
     pub check_updates: bool,
     pub recent_files: Vec<PathBuf>,
-    /// Folders the user played, newest first; they stay until removed by hand.
+    /// Folders the user played or added, newest first; they stay until removed by
+    /// hand. A folder with both kinds can be in both lists.
+    pub music_folders: Vec<PathBuf>,
+    pub video_folders: Vec<PathBuf>,
+    /// The single list of earlier versions, sorted into the two above at start.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub recent_folders: Vec<PathBuf>,
 }
 
@@ -39,6 +44,8 @@ impl Default for Config {
             wheel_reversed: false,
             check_updates: true,
             recent_files: Vec::new(),
+            music_folders: Vec::new(),
+            video_folders: Vec::new(),
             recent_folders: Vec::new(),
         }
     }
@@ -59,16 +66,34 @@ pub fn keep_folder(list: &mut Vec<PathBuf>, p: &Path) {
 }
 
 impl Config {
+    pub fn folders(&self, kind: Kind) -> &Vec<PathBuf> {
+        match kind {
+            Kind::Music => &self.music_folders,
+            Kind::Video => &self.video_folders,
+        }
+    }
+
+    pub fn folders_mut(&mut self, kind: Kind) -> &mut Vec<PathBuf> {
+        match kind {
+            Kind::Music => &mut self.music_folders,
+            Kind::Video => &mut self.video_folders,
+        }
+    }
+
     /// Takes over the folders another window has saved since `base` was read,
     /// without undoing what was added or removed here.
     pub fn merge_folders(&mut self, base: &Config, path: &Path) {
-        let mut all = Config::load(path).recent_folders;
-        let (old, new) = (&base.recent_folders, &self.recent_folders);
-        all.retain(|p| new.contains(p) || !old.contains(p));
-        for p in new.iter().rev().filter(|p| !old.contains(p)) {
-            keep_folder(&mut all, p);
+        let there = Config::load(path);
+        for kind in [Kind::Music, Kind::Video] {
+            let mut all = there.folders(kind).clone();
+            let old = base.folders(kind);
+            let new = self.folders_mut(kind);
+            all.retain(|p| new.contains(p) || !old.contains(p));
+            for p in new.iter().rev().filter(|p| !old.contains(p)) {
+                keep_folder(&mut all, p);
+            }
+            *new = all;
         }
-        self.recent_folders = all;
     }
 
     /// `PLAYCRAFT_CONFIG` names another file, for tests and demos.
@@ -140,26 +165,27 @@ mod tests {
         let p = std::env::temp_dir().join(format!("playcraft-dirs-{}.json", std::process::id()));
         let mut start = Config::default();
         for i in 0..40 {
-            keep_folder(&mut start.recent_folders, Path::new(&format!("{i}")));
+            keep_folder(&mut start.music_folders, Path::new(&format!("{i}")));
         }
-        keep_folder(&mut start.recent_folders, Path::new("3"));
-        assert_eq!(start.recent_folders.len(), 40);
-        assert_eq!(start.recent_folders[0], Path::new("39"));
+        keep_folder(&mut start.music_folders, Path::new("3"));
+        assert_eq!(start.music_folders.len(), 40);
+        assert_eq!(start.music_folders[0], Path::new("39"));
         start.save(&p).unwrap();
         // two windows with the same start: one adds, the other removes and adds
         let (mut a, mut b) = (start.clone(), start.clone());
-        keep_folder(&mut a.recent_folders, Path::new("a"));
+        keep_folder(&mut a.music_folders, Path::new("a"));
         a.merge_folders(&start, &p);
         a.save(&p).unwrap();
-        b.recent_folders.retain(|x| x != Path::new("5"));
-        keep_folder(&mut b.recent_folders, Path::new("b"));
+        b.music_folders.retain(|x| x != Path::new("5"));
+        keep_folder(&mut b.music_folders, Path::new("b"));
         b.merge_folders(&start, &p);
-        assert_eq!(b.recent_folders.len(), 41);
+        assert_eq!(b.music_folders.len(), 41);
         assert_eq!(
-            b.recent_folders[..2],
+            b.music_folders[..2],
             [PathBuf::from("b"), PathBuf::from("a")]
         );
-        assert!(!b.recent_folders.contains(&PathBuf::from("5")));
+        assert!(!b.music_folders.contains(&PathBuf::from("5")));
+        assert!(b.video_folders.is_empty());
         std::fs::remove_file(&p).unwrap();
     }
 }

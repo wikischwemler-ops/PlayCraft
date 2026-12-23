@@ -200,11 +200,7 @@ impl Gl {
             } else {
                 (16.0 / 255.0, 255.0 / 219.0, 255.0 / 224.0)
             };
-            let m = match f.matrix {
-                Matrix::Bt601 => [1.402, 0.344_136, 0.714_136, 1.772],
-                Matrix::Bt709 => [1.5748, 0.187_324, 0.468_124, 1.8556],
-                Matrix::Bt2020 => [1.4746, 0.164_553, 0.571_353, 1.8814],
-            };
+            let m = f.matrix.shares();
             let t = match f.transfer {
                 Transfer::Sdr => 0,
                 Transfer::Pq => 1,

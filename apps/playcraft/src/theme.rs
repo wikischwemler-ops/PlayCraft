@@ -127,6 +127,8 @@ pub enum Icon {
     Folder,
     Note,
     Equalizer,
+    Plus,
+    Chart,
 }
 
 /// Paints an icon into a square of 24 x 24 units around `c`.
@@ -269,6 +271,14 @@ pub fn paint(p: &egui::Painter, icon: Icon, c: Pos2, size: f32, col: Color32) {
         Icon::Film => {
             closed(&[(3.0, 5.0), (21.0, 5.0), (21.0, 19.0), (3.0, 19.0)]);
             solid(&[(9.5, 8.0), (16.0, 12.0), (9.5, 16.0)]);
+        }
+        Icon::Chart => {
+            line(&[(4.0, 4.0), (4.0, 20.0), (20.5, 20.0)]);
+            line(&[(7.5, 15.5), (11.5, 9.5), (14.5, 13.0), (19.5, 6.0)]);
+        }
+        Icon::Plus => {
+            line(&[(12.0, 5.0), (12.0, 19.0)]);
+            line(&[(5.0, 12.0), (19.0, 12.0)]);
         }
         Icon::Note => {
             line(&[(9.0, 17.0), (9.0, 5.5), (19.0, 3.5), (19.0, 15.0)]);

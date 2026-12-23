@@ -4,7 +4,7 @@
 //! Commands, one per line: `wait <ms>`, `move x y`, `click x y`, `rclick x y`, `double x y`,
 //! `drag x1 y1 x2 y2`,
 //! `mdrag` (the same with the wheel button), `wheel <notches>`, `zoom <notches>` (wheel with Ctrl),
-//! `key <name> [ctrl] [shift]`, `size w h`, `state <label>`, `shot <file.png>`, `quit`.
+//! `key <name> [ctrl] [shift]`, `size w h`, `state <label>`, `csv <file>`, `keep music|video <folder>|<folder>`, `shot <file.png>`, `quit`.
 
 use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2, Vec2, ViewportCommand};
 use std::collections::VecDeque;
@@ -35,6 +35,8 @@ pub struct Script {
     log: String,
     log_path: PathBuf,
     pub state: Option<String>,
+    pub csv: Option<PathBuf>,
+    pub keep: Option<(String, Vec<PathBuf>)>,
     shot: Option<PathBuf>,
     pub done: bool,
 }
@@ -51,6 +53,8 @@ impl Script {
             log: String::new(),
             log_path: p.with_extension("log"),
             state: None,
+            csv: None,
+            keep: None,
             shot: None,
             done: false,
         })
@@ -174,6 +178,11 @@ impl Script {
                 // the last window may have been left maximised
                 ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
                 ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(n(1), n(2))));
+            }
+            "csv" => self.csv = Some(w[1].into()),
+            "keep" => {
+                let dirs = w[2..].join(" ");
+                self.keep = Some((w[1].into(), dirs.split('|').map(PathBuf::from).collect()));
             }
             "state" => self.state = Some(w[1..].join(" ")),
             "shot" => {

@@ -5,7 +5,7 @@ use crate::music::{animate, paint_bars};
 use crate::theme::{self, Icon};
 use crate::updater::{State as Update, VERSION};
 use eframe::egui::{self, popup, Align2, FontId, Pos2, Response, RichText, Sense, Ui, Vec2};
-use pc_core::playlist::{file_name, is_audio};
+use pc_core::playlist::{file_name, is_audio, Kind};
 use pc_core::sound::{BANDS, MAX_GAIN, PRESETS};
 use pc_core::time::clock;
 use pc_core::view::View;
@@ -116,6 +116,9 @@ pub fn more_menu(app: &mut App, ui: &Ui, button: &Response) {
                 crate::platform::show_in_folder(p);
             }
         }
+        if entry(ui, "Analysis", "A", app.analysis_shown()) {
+            app.toggle_analysis(&ctx);
+        }
         if entry(ui, "Properties...", "Ctrl+I", false) {
             app.dialog = Some(Dialog::Properties);
         }
@@ -198,19 +201,18 @@ pub fn playlist(app: &mut App, ctx: &egui::Context) {
                 }
             });
             ui.add_space(4.0);
-            if !app.cfg.recent_folders.is_empty() {
-                ui.label(RichText::new("Folders").color(theme::MUTED));
-                egui::ScrollArea::vertical()
-                    .id_salt("folders")
-                    .max_height((ui.available_height() * 0.35).max(70.0))
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        folders(app, ui);
-                    });
-                ui.add_space(6.0);
-                ui.label(RichText::new("Files").color(theme::MUTED));
-            }
+            egui::ScrollArea::vertical()
+                .id_salt("folders")
+                .max_height((ui.available_height() * 0.45).max(90.0))
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    folders(app, ui, Kind::Music, 14.0);
+                    ui.add_space(6.0);
+                    folders(app, ui, Kind::Video, 14.0);
+                });
+            ui.add_space(6.0);
+            ui.label(RichText::new("Files").color(theme::MUTED));
             let current = app.list.current_index();
             let n = app.list.items().len();
             let mut play = None;
@@ -407,9 +409,9 @@ pub fn home(app: &mut App, ctx: &egui::Context) {
                         ui.label(RichText::new(t).font(theme::strong(16.0)));
                         ui.add_space(6.0);
                     };
-                    if !app.cfg.recent_folders.is_empty() {
-                        title(ui, "Folders");
-                        folders(app, ui);
+                    for kind in [Kind::Music, Kind::Video] {
+                        ui.add_space(20.0);
+                        folders(app, ui, kind, 16.0);
                     }
                     if !app.cfg.recent_files.is_empty() {
                         title(ui, "Recent files");
@@ -524,20 +526,59 @@ fn recent(ui: &mut Ui, icon: Icon, p: &Path, now: bool) -> Option<Pick> {
     pick
 }
 
-/// The folders played so far; they stay until the user removes them.
-fn folders(app: &mut App, ui: &mut Ui) {
+/// The folders of one kind, with buttons to play them all and to add more. They
+/// stay until the user removes them.
+fn folders(app: &mut App, ui: &mut Ui, kind: Kind, size: f32) {
     let ctx = ui.ctx().clone();
+    let (name, play, add) = match kind {
+        Kind::Music => (
+            "Music folders",
+            "Play all music folders",
+            "Add music folders, several at once if you like",
+        ),
+        Kind::Video => (
+            "Video folders",
+            "Play all video folders",
+            "Add video folders, several at once if you like",
+        ),
+    };
+    let list = app.cfg.folders(kind).clone();
+    let width = ui.available_width().min(760.0);
+    ui.allocate_ui(Vec2::new(width, 36.0), |ui| {
+        ui.set_width(width);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            if theme::icon_button(ui, Icon::Plus, add, false, true).clicked() {
+                app.pick_to_keep(&ctx, kind);
+            }
+            if theme::icon_button(ui, Icon::Play, play, false, !list.is_empty()).clicked() {
+                app.play_folders(&ctx, kind, &list);
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                let t = RichText::new(name);
+                ui.label(if size > 15.0 {
+                    t.font(theme::strong(size))
+                } else {
+                    t.color(theme::MUTED)
+                });
+            });
+        });
+    });
+    if list.is_empty() {
+        ui.label(RichText::new("None yet, add some with +").color(theme::MUTED));
+    }
     let mut done = None;
-    for p in &app.cfg.recent_folders {
-        let now = !app.home && app.current_folder() == Some(p);
-        if let Some(what) = recent(ui, Icon::Folder, p, now) {
-            done = Some((p.clone(), what));
+    for p in &list {
+        let now = !app.home && app.current_folder(kind) == Some(p);
+        let what = ui.push_id(kind == Kind::Music, |ui| recent(ui, Icon::Folder, p, now));
+        if let Some(what) = what.inner {
+            done = Some((p, what));
         }
     }
     match done {
-        Some((p, Pick::Open)) => app.open_folder(&ctx, &p),
-        Some((p, Pick::Add)) => app.add_folder(&ctx, &p),
-        Some((p, Pick::Remove)) => app.cfg.recent_folders.retain(|x| *x != p),
+        Some((p, Pick::Open)) => app.play_folders(&ctx, kind, std::slice::from_ref(p)),
+        Some((p, Pick::Add)) => app.add_folder(&ctx, kind, p),
+        Some((p, Pick::Remove)) => app.cfg.folders_mut(kind).retain(|x| x != p),
         None => {}
     }
 }
@@ -787,6 +828,7 @@ fn shortcuts(ui: &mut Ui) {
             "F / Ctrl+M / Ctrl+L",
             "full screen / mini player / playlist",
         ),
+        ("A", "analysis: measured values and graphs"),
         ("Ctrl+O / Ctrl+Shift+O", "open files / play a folder"),
     ]
     .map(|(a, b)| (a, b.to_string()));

@@ -28,6 +28,22 @@ pub fn is_audio(path: &Path) -> bool {
     has_extension(path, AUDIO_EXTENSIONS)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Music,
+    Video,
+}
+
+impl Kind {
+    pub fn of(path: &Path) -> Option<Kind> {
+        if is_audio(path) {
+            Some(Kind::Music)
+        } else {
+            is_video(path).then_some(Kind::Video)
+        }
+    }
+}
+
 pub fn is_media(path: &Path) -> bool {
     is_video(path) || is_audio(path)
 }

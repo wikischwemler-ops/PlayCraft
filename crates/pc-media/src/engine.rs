@@ -347,6 +347,13 @@ impl Engine {
         s.shown.clone()
     }
 
+    /// The picture before the shown one, if it is still there.
+    pub fn frame_before(&self) -> Option<Arc<Frame>> {
+        let s = self.shared.lock();
+        let i = s.index_of(s.shown.as_ref()?.time);
+        s.window.get(i.checked_sub(1)?).cloned()
+    }
+
     /// Starts playing; from the beginning if the video is at its end.
     pub fn play(&self) {
         self.change(|s| {

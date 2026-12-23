@@ -73,6 +73,10 @@ impl View {
 
     /// Keeps the picture over the window; a side that fits is centred.
     pub fn clamp(&mut self, window: (f32, f32), picture: (f32, f32)) {
+        // no room for a picture: nothing to place
+        if window.0 < 1.0 || window.1 < 1.0 {
+            return;
+        }
         let k = self.scale(window, picture);
         let limit = |c: f32, win: f32, pic: f32| {
             let half = win / (2.0 * pic * k);
@@ -94,6 +98,21 @@ impl View {
             ..View::default()
         }
     }
+}
+
+/// The place in the stored picture (0..1 from its top left) that lies under `at`, for
+/// a picture shown at `place` after clockwise quarter turns.
+pub fn stored_point(place: Area, at: (f32, f32), turns: u8) -> Option<(f32, f32)> {
+    let (x, y) = ((at.0 - place.0) / place.2, (at.1 - place.1) / place.3);
+    if !(0.0..1.0).contains(&x) || !(0.0..1.0).contains(&y) {
+        return None;
+    }
+    Some(match turns % 4 {
+        1 => (y, 1.0 - x),
+        2 => (1.0 - x, 1.0 - y),
+        3 => (1.0 - y, x),
+        _ => (x, y),
+    })
 }
 
 #[cfg(test)]
@@ -146,5 +165,26 @@ mod tests {
         let v = View::fill(WIN, PIC);
         let (_, _, w, h) = v.place(WIN, PIC);
         assert!(w >= WIN.0 - 0.01 && h >= WIN.1 - 0.01);
+    }
+
+    #[test]
+    fn stored_point_follows_the_turns() {
+        // the top left of the stored picture goes clockwise around the corners
+        let place = (10.0, 20.0, 100.0, 200.0);
+        let corners = [(11.0, 21.0), (109.0, 21.0), (109.0, 219.0), (11.0, 219.0)];
+        for (turns, at) in corners.into_iter().enumerate() {
+            let (u, v) = stored_point(place, at, turns as u8).unwrap();
+            assert!(u < 0.02 && v < 0.02, "{turns}: {u} {v}");
+        }
+        assert_eq!(stored_point(place, (9.0, 50.0), 0), None);
+        assert_eq!(stored_point(place, (50.0, 221.0), 1), None);
+    }
+
+    #[test]
+    fn no_room_is_no_crash() {
+        let mut v = View::default();
+        v.clamp((480.0, 0.0), (1920.0, 1080.0));
+        v.clamp((0.0, -3.0), (1920.0, 1080.0));
+        assert!(v.is_reset());
     }
 }
