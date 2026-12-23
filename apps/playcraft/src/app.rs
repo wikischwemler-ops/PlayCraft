@@ -4,16 +4,17 @@ use crate::analysis::Analysis;
 use crate::music::Music;
 use crate::platform::{self, Awake, MediaControls, Song};
 use crate::stats::Stats;
-use crate::theme::{self, icon_button, slider, Icon};
+use crate::theme::{self, icon_button, sized_button, slider, Icon};
 use crate::updater::{State as Update, Updater};
 use crate::video::Renderer;
 use eframe::egui::{
     self, Align2, Color32, FontId, Key, Pos2, Rect, Sense, Stroke, Ui, Vec2, ViewportCommand,
 };
 use pc_core::config::{keep_folder, remember, Config};
+use pc_core::places::Places;
 use pc_core::playlist::{self, file_name, Kind, Playlist, Repeat};
 use pc_core::subtitles::{self, Cue};
-use pc_core::time::{clock, clock_ms};
+use pc_core::time::{clock, clock_ms, slider_step};
 use pc_core::view::{stored_point, View};
 use pc_media::engine::{Engine, Info, Status};
 use pc_media::reader::Frame;
@@ -36,6 +37,12 @@ const CONTROLS_WIDTH: f32 = 1000.0;
 const FINE_DRAG: f32 = 8.0;
 /// Kept free for drawing before the display changes its picture.
 const DRAW_TIME: Duration = Duration::from_millis(6);
+/// Rest of the wheel after which a video that was running goes on.
+const RESUME_AFTER: Duration = Duration::from_millis(500);
+/// How often the place in a running video is kept.
+const KEEP_EVERY: Duration = Duration::from_secs(10);
+/// How long the way back to the start is offered.
+const OFFER_START: Duration = Duration::from_secs(8);
 const HIDE_AFTER: Duration = Duration::from_millis(2500);
 
 pub enum Picked {
@@ -111,7 +118,15 @@ pub struct App {
     flowing: bool,
     /// Part of a picture left over from fine wheels, touchpads and pulling.
     fine: f32,
+    /// The same for the wheel over a slider.
+    fine_slider: f32,
     scrub_playing: Option<bool>,
+    /// The mouse moves a running video finely: when it goes on.
+    resume_at: Option<Instant>,
+    /// When the place in the video was kept last.
+    kept_at: Instant,
+    /// The video went on here instead of at the start, and since when.
+    went_on: Option<(f64, Instant)>,
     /// A single click plays or pauses only if no second click follows.
     click_at: Option<Instant>,
     /// A menu was open in the last update, so a click only closes it.
@@ -172,7 +187,11 @@ impl App {
             hwnd: hwnd(cc),
             flowing: false,
             fine: 0.0,
+            fine_slider: 0.0,
             scrub_playing: None,
+            resume_at: None,
+            kept_at: Instant::now(),
+            went_on: None,
             click_at: None,
             menu_open: false,
             active_at: Instant::now(),
@@ -389,6 +408,7 @@ impl App {
         let Some(path) = self.list.current().cloned() else {
             return;
         };
+        self.keep_place();
         let e = match self.upcoming.take() {
             Some(e) if e.path == path => e,
             _ => self.load(ctx, &path),
@@ -403,6 +423,11 @@ impl App {
             self.frame = None;
         }
         e.set_speed(self.speed);
+        self.went_on = None;
+        if let Some(at) = self.places().get(&path).filter(|_| self.cfg.go_on && !song) {
+            e.seek(at);
+            self.went_on = Some((at, Instant::now()));
+        }
         if play {
             e.play();
         }
@@ -414,6 +439,7 @@ impl App {
         self.view = View::default();
         self.turns = 0;
         self.scrub_playing = None;
+        self.resume_at = None;
         self.subtitle_files = if song {
             Vec::new()
         } else {
@@ -422,6 +448,64 @@ impl App {
         self.load_subtitle(self.subtitle_files.first().cloned());
         remember(&mut self.cfg.recent_files, &path);
         ctx.request_repaint();
+    }
+
+    fn places(&self) -> Places {
+        Places::beside(&self.cfg_path)
+    }
+
+    /// Remembers where the video is, so that it can go on there another day.
+    fn keep_place(&mut self) {
+        self.kept_at = Instant::now();
+        let (Some(e), Some(i)) = (&self.engine, &self.info) else {
+            return;
+        };
+        if self.cfg.go_on && !self.is_song && self.failed.is_none() {
+            let _ = self.places().put(&e.path, e.position(), i.duration);
+        }
+    }
+
+    pub fn toggle_go_on(&mut self) {
+        self.cfg.go_on = !self.cfg.go_on;
+        if !self.cfg.go_on {
+            self.places().forget_all();
+            self.note("Kept places in videos are deleted");
+        }
+    }
+
+    /// Says that the video went on where it was left, with a way to the start.
+    fn offer_start(&mut self, ctx: &egui::Context) {
+        let Some((at, since)) = self.went_on else {
+            return;
+        };
+        let left = OFFER_START.saturating_sub(since.elapsed());
+        if left.is_zero() || self.home || self.failed.is_some() {
+            self.went_on = None;
+            return;
+        }
+        ctx.request_repaint_after(left);
+        egui::Area::new("went on".into())
+            .order(egui::Order::Foreground)
+            .anchor(Align2::CENTER_TOP, Vec2::new(0.0, 14.0))
+            .show(ctx, |ui| {
+                let frame = egui::Frame::NONE
+                    .fill(Color32::from_black_alpha(200))
+                    .corner_radius(6.0)
+                    .inner_margin(egui::Margin::symmetric(12, 8));
+                frame.show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("Goes on at {}", clock(at)));
+                        ui.add_space(6.0);
+                        let b = ui.button("From the start");
+                        if b.on_hover_text("Also with the Home key").clicked() {
+                            if let Some(e) = &self.engine {
+                                e.seek(0.0);
+                            }
+                            self.went_on = None;
+                        }
+                    });
+                });
+            });
     }
 
     pub fn go(&mut self, ctx: &egui::Context, step: isize) {
@@ -537,8 +621,45 @@ impl App {
     // ---- actions ----
 
     fn toggle(&mut self) {
+        // about to go on counts as playing, so this is the wish for a pause
+        if self.resume_at.take().is_some() {
+            return;
+        }
         if let Some(e) = &self.engine {
             e.toggle();
+        }
+    }
+
+    /// Playing, or only held for a moment while the mouse moves the video finely.
+    fn is_playing(&self) -> bool {
+        self.resume_at.is_some() || self.engine.as_ref().is_some_and(Engine::is_playing)
+    }
+
+    /// Stops a video for moving it finely. One that was running goes on soon after
+    /// the last call, one that was paused stays paused.
+    fn hold(&mut self) {
+        if self.is_song || !self.is_playing() {
+            return;
+        }
+        if let Some(e) = &self.engine {
+            e.pause();
+            self.resume_at = Some(Instant::now() + RESUME_AFTER);
+        }
+    }
+
+    fn resume(&mut self, ctx: &egui::Context) {
+        let Some(at) = self.resume_at else { return };
+        let now = Instant::now();
+        if now < at {
+            return ctx.request_repaint_after(at - now);
+        }
+        self.resume_at = None;
+        let length = self.info.as_ref().map_or(0.0, |i| i.duration);
+        if let Some(e) = &self.engine {
+            // moved to the very end: playing would start at the beginning again
+            if length <= 0.0 || e.position() < length - 0.1 {
+                e.play();
+            }
         }
     }
 
@@ -584,6 +705,8 @@ impl App {
     }
 
     pub fn go_home(&mut self, ctx: &egui::Context) {
+        self.resume_at = None;
+        self.keep_place();
         if let Some(e) = &self.engine {
             e.pause();
         }
@@ -680,8 +803,14 @@ impl App {
                 (false, _, Key::Space | Key::K) => self.toggle(),
                 (false, _, Key::ArrowLeft) => self.skip(-10.0),
                 (false, _, Key::ArrowRight) => self.skip(30.0),
-                (false, _, Key::Comma) => self.step(-1),
-                (false, _, Key::Period) => self.step(1),
+                (false, _, Key::Comma) => {
+                    self.resume_at = None;
+                    self.step(-1);
+                }
+                (false, _, Key::Period) => {
+                    self.resume_at = None;
+                    self.step(1);
+                }
                 (false, _, Key::Home) => {
                     if let Some(e) = &self.engine {
                         e.seek(0.0);
@@ -749,7 +878,7 @@ impl App {
                     self.view
                         .zoom_at(1.2f32.powf(notches), (at.x, at.y), win, pic);
                 }
-            } else if self.engine.as_ref().is_some_and(Engine::is_playing) {
+            } else if self.is_playing() {
                 self.fine = 0.0;
                 self.change_volume(notches * 0.05);
             } else {
@@ -764,15 +893,13 @@ impl App {
         self.fine_step(notches * dir);
     }
 
-    /// Moves by pictures, a running video stops. Parts of a picture add up.
+    /// Moves by pictures, a running video waits meanwhile. Parts of a picture add up.
     /// Music moves by seconds and goes on.
     fn fine_step(&mut self, pictures: f32) {
         if pictures == 0.0 {
             return;
         }
-        if let Some(e) = self.engine.as_ref().filter(|_| !self.is_song) {
-            e.pause();
-        }
+        self.hold();
         if self.fine.signum() != pictures.signum() {
             self.fine = 0.0;
         }
@@ -789,11 +916,9 @@ impl App {
         let middle = egui::PointerButton::Middle;
         if resp.drag_started_by(middle) {
             self.fine = 0.0;
-            if let Some(e) = self.engine.as_ref().filter(|_| !self.is_song) {
-                e.pause();
-            }
         }
         if resp.dragged_by(middle) {
+            self.hold();
             self.fine_step(resp.drag_delta().x / FINE_DRAG);
             resp.ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
         }
@@ -926,6 +1051,7 @@ impl App {
 
     /// Short message at the top, on every page.
     fn toast(&mut self, ctx: &egui::Context) {
+        self.offer_start(ctx);
         let Some((t, at)) = &self.note else { return };
         let left = Duration::from_millis(1800).saturating_sub(at.elapsed());
         if left.is_zero() {
@@ -963,10 +1089,10 @@ impl App {
     }
 
     fn timeline(&mut self, ui: &mut Ui) {
+        let playing = self.is_playing();
         let Some(e) = &self.engine else { return };
         let duration = self.info.as_ref().map_or(0.0, |i| i.duration);
         let pos = e.position();
-        let playing = e.is_playing();
         let text = |ui: &mut Ui, t: String, w: f32| {
             let (r, _) = ui.allocate_exact_size(Vec2::new(w, 22.0), Sense::hover());
             ui.painter().text(
@@ -1027,6 +1153,7 @@ impl App {
         // while dragging the video stands still and follows the mouse
         if resp.drag_started_by(left) {
             self.scrub_playing = Some(playing);
+            self.resume_at = None;
             e.pause();
         }
         if resp.dragged_by(left) || resp.clicked() {
@@ -1039,7 +1166,7 @@ impl App {
         if resp.drag_stopped_by(left) && self.scrub_playing.take() == Some(true) {
             e.play();
         }
-        // finely: one picture per notch, also out of the running video
+        // finely: one picture per notch, a running video goes on afterwards
         if resp.contains_pointer() && self.dialog.is_none() {
             for (notches, _) in wheel_notches(ui.ctx()) {
                 self.wheel_step(notches);
@@ -1050,7 +1177,7 @@ impl App {
 
     fn controls(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        let playing = self.engine.as_ref().is_some_and(Engine::is_playing);
+        let playing = self.is_playing();
         let mini = self.mode == Mode::Mini;
         ui.spacing_mut().item_spacing = Vec2::new(2.0, 2.0);
         ui.horizontal(|ui| self.timeline(ui));
@@ -1216,7 +1343,15 @@ impl App {
                     self.cfg.muted = false;
                     self.apply_sound();
                 }
-                resp.on_hover_text(format!("Volume {:.0} %", v * 100.0));
+                if resp.contains_pointer() {
+                    if let Some((steps, per_one)) = self.slider_wheel(&ctx) {
+                        let new = slider_step(f64::from(v), steps, per_one) as f32;
+                        self.cfg.volume = new.clamp(0.0, 1.0);
+                        self.cfg.muted = false;
+                        self.apply_sound();
+                    }
+                }
+                resp.on_hover_text(format!("Volume {:.0} % (wheel)", v * 100.0));
             }
             let silent = self.cfg.muted || self.cfg.volume == 0.0;
             let i = if silent { Icon::Muted } else { Icon::Volume };
@@ -1252,9 +1387,12 @@ impl App {
     fn speed_slider(&mut self, ui: &mut Ui, room: Rect) {
         let (lo, hi) = (SPEED.0.ln(), SPEED.1.ln());
         let to_share = |v: f64| ((v.ln() - lo) / (hi - lo)) as f32;
-        let width = (room.width() - 36.0 - 116.0).clamp(60.0, 190.0);
+        // no room for the word in a narrow window
+        let named = room.width() >= 270.0;
+        let rest = if named { 188.0 } else { 140.0 };
+        let width = (room.width() - rest).clamp(60.0, 190.0);
         ui.add_space(6.0);
-        ui.label("Speed");
+        let mut over = named && ui.label("Speed").contains_pointer();
         let (resp, new) = slider(ui, width, to_share(self.speed), &[to_share(1.0)], "Speed");
         if let Some(s) = new.filter(|_| !resp.double_clicked()) {
             let v = (lo + s as f64 * (hi - lo)).exp();
@@ -1266,7 +1404,8 @@ impl App {
         if resp.double_clicked() {
             self.set_speed(1.0);
         }
-        resp.on_hover_text("Playback speed (- and +), double-click for normal speed");
+        over |= resp.contains_pointer();
+        resp.on_hover_text("Playback speed: wheel 0.01, Shift + wheel 0.1, double-click 1.00x");
         let normal = (self.speed - 1.0).abs() < 1e-6;
         let b = egui::Button::new(
             egui::RichText::new(speed_text(self.speed)).color(if normal {
@@ -1276,9 +1415,65 @@ impl App {
             }),
         )
         .frame(false);
-        if ui.add(b).on_hover_text("Back to normal speed").clicked() {
+        let b = ui.add(b);
+        over |= b.contains_pointer();
+        if b.on_hover_text("Back to normal speed").clicked() {
             self.set_speed(1.0);
         }
+        if over {
+            if let Some((steps, per_one)) = self.slider_wheel(ui.ctx()) {
+                self.set_speed(slider_step(self.speed, steps, per_one));
+            }
+        }
+        let tip = "Everything back to normal: speed 1.00x, volume 80 %, equalizer off, \
+                   no zoom, not rotated";
+        if sized_button(ui, (Icon::Reset, 28.0), tip, false, !self.is_normal()).clicked() {
+            self.reset_all();
+        }
+    }
+
+    /// The wheel over a slider: how many steps, and how many of them make 1. Hundredths,
+    /// with Shift tenths. Away from you is more; parts of a notch add up.
+    fn slider_wheel(&mut self, ctx: &egui::Context) -> Option<(i32, f64)> {
+        if self.dialog.is_some() {
+            return None;
+        }
+        let mut shift = false;
+        for (notches, keys) in wheel_turns(ctx) {
+            if self.fine_slider * notches < 0.0 {
+                self.fine_slider = 0.0;
+            }
+            self.fine_slider += notches;
+            shift |= keys.shift;
+        }
+        let whole = self.fine_slider.trunc();
+        self.fine_slider -= whole;
+        (whole != 0.0).then_some((whole as i32, if shift { 10.0 } else { 100.0 }))
+    }
+
+    /// Whether `reset_all` would change nothing.
+    fn is_normal(&self) -> bool {
+        self.speed == 1.0
+            && self.cfg.volume == Config::default().volume
+            && !self.cfg.muted
+            && !self.cfg.equalizer_on
+            && self.view.is_reset()
+            && self.turns == 0
+            && (!self.is_song || self.look_is_reset())
+    }
+
+    /// Playback as at the first start. Lists, folders, the chosen look and the bands
+    /// of the equalizer stay; that is only switched off.
+    fn reset_all(&mut self) {
+        self.set_speed(1.0);
+        self.cfg.volume = Config::default().volume;
+        self.cfg.muted = false;
+        self.cfg.equalizer_on = false;
+        self.apply_sound();
+        self.view = View::default();
+        self.turns = 0;
+        self.reset_look();
+        self.note("Everything back to normal");
     }
 
     // ---- once per update ----
@@ -1366,7 +1561,10 @@ impl App {
             use windows::Media::SystemMediaTransportControlsButton as B;
             match (k, &self.engine) {
                 (B::Play, Some(e)) => e.play(),
-                (B::Pause, Some(e)) => e.pause(),
+                (B::Pause, Some(e)) => {
+                    self.resume_at = None;
+                    e.pause();
+                }
                 (B::Next, _) => self.go(ctx, 1),
                 (B::Previous, _) => self.go(ctx, -1),
                 _ => {}
@@ -1457,7 +1655,11 @@ impl eframe::App for App {
         let began = Instant::now();
         self.background(ctx);
         self.keys(ctx);
-        let playing = self.engine.as_ref().is_some_and(Engine::is_playing);
+        self.resume(ctx);
+        let playing = self.is_playing();
+        if playing && self.kept_at.elapsed() >= KEEP_EVERY {
+            self.keep_place();
+        }
         let moved = ctx.input(|i| {
             i.pointer.delta() != Vec2::ZERO || i.pointer.any_down() || !i.events.is_empty()
         });
@@ -1560,6 +1762,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.keep_place();
         self.stats
             .write(self.engine.as_ref().map_or(0, Engine::dropped));
         if self.cfg != self.saved {

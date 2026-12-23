@@ -9,14 +9,15 @@ Compared with the video part of the reference player, whose functions were taken
 | Function | Status |
 | --- | --- |
 | Paused: one wheel notch is one picture, both ways | Yes |
-| Wheel over the timeline: one picture, also out of the running video | Yes |
-| Pulling with the wheel button held: one picture every 8 points | Yes |
+| Wheel over the timeline: one picture; a running video goes on half a second after the last notch, a paused one stays paused | Yes |
+| Pulling with the wheel button held: one picture every 8 points; a running video goes on after letting go | Yes |
 | Ctrl + wheel zooms at the mouse, drag moves, double-click resets | Yes |
 | Play a folder, sorted by name (1, 2, 10), next one opened in advance, unplayable files skipped | Yes |
 | Switch between videos in a list | Yes |
 | Played folders stay in the list, also after a restart, until removed by hand | Yes |
 | Separate lists for music and video folders, several added at once, all played together | Yes, the folder dialog itself was not checked by hand |
-| Speed slider always in view, 0.1x to 4x | Yes |
+| Speed slider always in view, 0.1x to 4x; the wheel over it moves it by 0.01, with Shift by 0.1; the same for the volume by 1 % and 10 % | Yes |
+| One button for everything back to normal: speed 1.00x, volume 80 %, not muted, equalizer off (its bands stay), no zoom, not rotated | Yes |
 | Music player with equalizer and FFT spectrum | Yes, see below |
 
 ## Music
@@ -62,6 +63,7 @@ Compared with the video part of the reference player, whose functions were taken
 
 | Function | Status |
 | --- | --- |
+| A video goes on where it was left, also after days: videos from one minute on, not within the first 10 seconds or the credits; can be switched off | Yes |
 | Play, pause, stop at the end, timeline with live preview while dragging | Yes |
 | Previous, next | Yes |
 | Back 10 s, forward 30 s | Built |

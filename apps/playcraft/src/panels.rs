@@ -106,6 +106,9 @@ pub fn more_menu(app: &mut App, ui: &Ui, button: &Response) {
         if entry(ui, "Reverse wheel direction", "", app.cfg.wheel_reversed) {
             app.cfg.wheel_reversed = !app.cfg.wheel_reversed;
         }
+        if entry(ui, "Go on where a video was left", "", app.cfg.go_on) {
+            app.toggle_go_on();
+        }
         if entry(ui, "Decode on the graphics card", "", app.cfg.hardware) {
             app.cfg.hardware = !app.cfg.hardware;
             app.note("Used from the next video on");
@@ -841,13 +844,17 @@ fn shortcuts(ui: &mut Ui) {
         ("Wheel while paused", "one picture back or forward"),
         (
             "Wheel over the timeline",
-            "one picture, stops the video; music: one second",
+            "one picture, then the video goes on; music: one second",
         ),
         (
             "Pull with the wheel button",
             "move the video finely, music by seconds",
         ),
         ("Ctrl + wheel", "zoom at the mouse"),
+        (
+            "Wheel over a slider",
+            "speed or volume by 0.01, with Shift by 0.1",
+        ),
         ("Drag while zoomed", "move the picture"),
         (
             "Double-click",

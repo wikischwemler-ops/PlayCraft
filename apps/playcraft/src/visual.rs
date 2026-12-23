@@ -198,6 +198,11 @@ impl Visual {
         v.shift = v.shift.clamp(-most, most);
     }
 
+    pub fn is_reset(&self, look: Look) -> bool {
+        let v = &self.views[look as usize];
+        v.turn == Vec2::ZERO && v.zoom == 1.0
+    }
+
     pub fn reset(&mut self, look: Look) {
         self.views[look as usize] = Stand::default();
     }
