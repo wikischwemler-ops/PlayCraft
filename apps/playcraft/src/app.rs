@@ -26,6 +26,8 @@ const SPEED: (f64, f64) = (0.1, 4.0);
 const SPEED_STOPS: [f64; 7] = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0];
 pub const MIN_SIZE: Vec2 = Vec2::new(480.0, 320.0);
 const MIN_MINI: Vec2 = Vec2::new(320.0, 180.0);
+/// Widest the row of buttons gets; the timeline above uses the whole window.
+const CONTROLS_WIDTH: f32 = 1000.0;
 const HIDE_AFTER: Duration = Duration::from_millis(2500);
 
 pub enum Picked {
@@ -823,6 +825,11 @@ impl App {
         let rtl = egui::Layout::right_to_left(egui::Align::Center);
 
         // middle: transport
+        // on wide windows the buttons stay together in the middle
+        let row = Rect::from_center_size(
+            row.center(),
+            Vec2::new(row.width().min(CONTROLS_WIDTH), row.height()),
+        );
         // too narrow for one row: speed and the other buttons go below
         let narrow = !mini && row.width() < 860.0;
         let low = if narrow {

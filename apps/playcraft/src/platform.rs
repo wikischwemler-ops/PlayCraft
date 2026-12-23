@@ -9,6 +9,7 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Power::{
     SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
 };
+use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 use windows::Win32::System::WinRT::ISystemMediaTransportControlsInterop;
 
 /// Keeps the display on while a video plays.
@@ -21,6 +22,15 @@ pub fn keep_awake(on: bool) {
     // SAFETY: plain call that sets a flag of this thread.
     unsafe {
         SetThreadExecutionState(f);
+    }
+}
+
+/// Ends the program at once. Everything is saved by now; the normal way could
+/// hang while Windows unloads the video driver.
+pub fn end_process() {
+    // SAFETY: ends only this process.
+    unsafe {
+        let _ = TerminateProcess(GetCurrentProcess(), 0);
     }
 }
 
