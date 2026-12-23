@@ -1,0 +1,681 @@
+//! Start page, playlist, menus and dialogs.
+
+use crate::app::{App, Dialog};
+use crate::theme::{self, Icon};
+use crate::updater::{State as Update, VERSION};
+use eframe::egui::{self, popup, Align2, FontId, Pos2, Response, RichText, Sense, Ui, Vec2};
+use pc_core::playlist::file_name;
+use pc_core::sound::{BANDS, MAX_GAIN, PRESETS};
+use pc_core::time::clock;
+use pc_core::view::View;
+use std::path::{Path, PathBuf};
+
+/// Opens above its button and closes with a click outside, or on an entry.
+fn menu(ui: &Ui, button: &Response, width: f32, body: impl FnOnce(&mut Ui)) {
+    let id = button.id.with("menu");
+    if button.clicked() {
+        ui.memory_mut(|m| m.toggle_popup(id));
+    }
+    popup::popup_above_or_below_widget(
+        ui,
+        id,
+        button,
+        egui::AboveOrBelow::Above,
+        popup::PopupCloseBehavior::CloseOnClickOutside,
+        |ui| {
+            ui.set_min_width(width);
+            ui.spacing_mut().item_spacing.y = 2.0;
+            body(ui);
+        },
+    );
+}
+
+/// A menu line; closes the menu when chosen.
+fn entry(ui: &mut Ui, text: &str, keys: &str, checked: bool) -> bool {
+    let w = ui.available_width();
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 30.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, text));
+    if resp.hovered() || resp.has_focus() {
+        ui.painter().rect_filled(r, 5.0, theme::HOVER);
+    }
+    let mut left = r.left_center() + Vec2::new(10.0, 0.0);
+    if checked {
+        ui.painter()
+            .circle_filled(left + Vec2::new(2.0, 0.0), 3.5, theme::ACCENT);
+    }
+    left.x += 14.0;
+    let clip = ui.painter().with_clip_rect(r.shrink(2.0));
+    clip.text(
+        left,
+        Align2::LEFT_CENTER,
+        text,
+        FontId::proportional(14.0),
+        theme::TEXT,
+    );
+    ui.painter().text(
+        r.right_center() - Vec2::new(10.0, 0.0),
+        Align2::RIGHT_CENTER,
+        keys,
+        FontId::proportional(13.0),
+        theme::MUTED,
+    );
+    if resp.clicked() {
+        ui.memory_mut(|m| m.close_popup());
+    }
+    resp.clicked()
+}
+
+pub fn more_menu(app: &mut App, ui: &Ui, button: &Response) {
+    let ctx = ui.ctx().clone();
+    menu(ui, button, 290.0, |ui| {
+        if let Update::Available(r) = app.updater.state() {
+            if entry(ui, &format!("Update to version {}", r.version), "", true) {
+                app.dialog = Some(Dialog::Update);
+            }
+            ui.separator();
+        }
+        if entry(ui, "Open videos...", "Ctrl+O", false) {
+            app.pick_files(&ctx, false);
+        }
+        if entry(ui, "Play a folder...", "Ctrl+Shift+O", false) {
+            app.pick_folder(&ctx);
+        }
+        ui.separator();
+        if entry(ui, "Fill window, no black bars", "", false) {
+            if let Some(p) = app.picture_size() {
+                let r = ctx.available_rect();
+                app.view = View::fill((r.width(), r.height()), p);
+            }
+        }
+        if entry(ui, "Fit whole picture", "0", app.view.is_reset()) {
+            app.view = View::default();
+        }
+        if entry(ui, "Rotate 90 degrees", "R", app.turns != 0) {
+            app.turns = (app.turns + 1) % 4;
+            app.view = View::default();
+        }
+        if entry(ui, "Equalizer...", "Ctrl+E", app.cfg.equalizer_on) {
+            app.dialog = Some(Dialog::Equalizer);
+        }
+        ui.separator();
+        if entry(ui, "Reverse wheel direction", "", app.cfg.wheel_reversed) {
+            app.cfg.wheel_reversed = !app.cfg.wheel_reversed;
+        }
+        if entry(ui, "Decode on the graphics card", "", app.cfg.hardware) {
+            app.cfg.hardware = !app.cfg.hardware;
+            app.note("Used from the next video on");
+        }
+        if entry(ui, "Check for updates at start", "", app.cfg.check_updates) {
+            app.cfg.check_updates = !app.cfg.check_updates;
+        }
+        ui.separator();
+        if entry(ui, "Show in folder", "", false) {
+            if let Some(p) = app.list.current() {
+                crate::platform::show_in_folder(p);
+            }
+        }
+        if entry(ui, "Properties...", "Ctrl+I", false) {
+            app.dialog = Some(Dialog::Properties);
+        }
+        if entry(ui, "Keyboard and mouse...", "F1", false) {
+            app.dialog = Some(Dialog::Shortcuts);
+        }
+        if entry(ui, "Check for updates...", "", false) {
+            app.updater.check(&ctx, false);
+            app.dialog = Some(Dialog::Update);
+        }
+        if entry(ui, "About PlayCraft", "", false) {
+            app.dialog = Some(Dialog::About);
+        }
+    });
+}
+
+pub fn subtitle_menu(app: &mut App, ui: &Ui, button: &Response) {
+    let ctx = ui.ctx().clone();
+    menu(ui, button, 280.0, |ui| {
+        ui.label(RichText::new("Subtitles").color(theme::MUTED).small());
+        if entry(ui, "Off", "", app.subtitle.is_none()) {
+            app.load_subtitle(None);
+        }
+        for f in app.subtitle_files.clone() {
+            if entry(ui, &file_name(&f), "", app.subtitle.as_ref() == Some(&f)) {
+                app.load_subtitle(Some(f));
+            }
+        }
+        if entry(ui, "Choose a subtitle file...", "", false) {
+            app.pick_subtitle(&ctx);
+        }
+        ui.horizontal(|ui| {
+            ui.add_space(24.0);
+            ui.label("Text size");
+            let v = (app.cfg.subtitle_size - 0.5) / 2.0;
+            let (_, new) = theme::slider(ui, 140.0, v, &[0.25], "Subtitle size");
+            if let Some(n) = new {
+                app.cfg.subtitle_size = 0.5 + n * 2.0;
+            }
+        });
+        ui.separator();
+        ui.label(RichText::new("Sound track").color(theme::MUTED).small());
+        let (tracks, current) = app.engine.as_ref().map(|e| e.tracks()).unwrap_or_default();
+        if tracks.is_empty() {
+            ui.label("    This video has no sound");
+        }
+        for (id, name) in tracks {
+            if entry(ui, &name, "", current == Some(id)) {
+                if let Some(e) = &app.engine {
+                    e.set_track(id);
+                }
+            }
+        }
+        if let Some(m) = app.engine.as_ref().and_then(|e| e.sound_error()) {
+            ui.colored_label(theme::DANGER, m);
+        }
+    });
+}
+
+pub fn playlist(app: &mut App, ctx: &egui::Context) {
+    egui::SidePanel::right("playlist")
+        .default_width(290.0)
+        .width_range(200.0..=520.0)
+        .frame(
+            egui::Frame::NONE
+                .fill(theme::BAR)
+                .inner_margin(egui::Margin::same(10)),
+        )
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Playlist").font(theme::strong(16.0)));
+                ui.label(RichText::new(app.list.items().len().to_string()).color(theme::MUTED));
+            });
+            ui.horizontal(|ui| {
+                if ui.button("Play folder...").clicked() {
+                    app.pick_folder(ctx);
+                }
+                if ui.button("Add videos...").clicked() {
+                    app.pick_files(ctx, true);
+                }
+            });
+            ui.add_space(4.0);
+            let current = app.list.current_index();
+            let names: Vec<(PathBuf, String)> = app
+                .list
+                .items()
+                .iter()
+                .map(|p| (p.clone(), file_name(p)))
+                .collect();
+            let n = names.len();
+            let mut play = None;
+            let mut remove = None;
+            let mut shift = None;
+            ui.spacing_mut().item_spacing.y = 2.0;
+            egui::ScrollArea::vertical()
+                .auto_shrink(false)
+                .show_rows(ui, 32.0, n, |ui, rows| {
+                    for i in rows {
+                        let (path, name) = &names[i];
+                        let (r, resp) = ui.allocate_exact_size(
+                            Vec2::new(ui.available_width(), 32.0),
+                            Sense::click(),
+                        );
+                        resp.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name)
+                        });
+                        let now = current == Some(i);
+                        if now {
+                            ui.painter().rect_filled(r, 6.0, theme::DEEP);
+                        } else if resp.hovered() {
+                            ui.painter().rect_filled(r, 6.0, theme::RAISED);
+                        }
+                        let col = if now { theme::ACCENT } else { theme::TEXT };
+                        if now {
+                            theme::paint(
+                                ui.painter(),
+                                Icon::Play,
+                                r.left_center() + Vec2::new(14.0, 0.0),
+                                12.0,
+                                col,
+                            );
+                        }
+                        ui.painter()
+                            .with_clip_rect(r.shrink2(Vec2::new(6.0, 0.0)))
+                            .text(
+                                r.left_center() + Vec2::new(28.0, 0.0),
+                                Align2::LEFT_CENTER,
+                                name,
+                                FontId::proportional(14.0),
+                                col,
+                            );
+                        if resp.clicked() {
+                            play = Some(i);
+                        }
+                        let resp = resp.on_hover_text(name);
+                        resp.context_menu(|ui| {
+                            if ui.button("Play").clicked() {
+                                play = Some(i);
+                                ui.close_menu();
+                            }
+                            if ui
+                                .add_enabled(i > 0, egui::Button::new("Move up"))
+                                .clicked()
+                            {
+                                shift = Some((i, i - 1));
+                                ui.close_menu();
+                            }
+                            if ui
+                                .add_enabled(i + 1 < n, egui::Button::new("Move down"))
+                                .clicked()
+                            {
+                                shift = Some((i, i + 1));
+                                ui.close_menu();
+                            }
+                            if ui.button("Show in folder").clicked() {
+                                crate::platform::show_in_folder(path);
+                                ui.close_menu();
+                            }
+                            if ui
+                                .add_enabled(!now, egui::Button::new("Remove from playlist"))
+                                .on_hover_text("The file itself stays")
+                                .clicked()
+                            {
+                                remove = Some(i);
+                                ui.close_menu();
+                            }
+                        });
+                    }
+                });
+            if let Some((a, b)) = shift {
+                app.list.move_item(a, b);
+            }
+            if let Some(i) = remove {
+                app.list.remove(i);
+            }
+            if let Some(i) = play {
+                app.list.select(i);
+                app.chosen = true;
+                app.open_current(ctx, true);
+            }
+        });
+}
+
+pub fn home(app: &mut App, ctx: &egui::Context) {
+    let mut open: Option<PathBuf> = None;
+    egui::CentralPanel::default()
+        .frame(
+            egui::Frame::NONE
+                .fill(theme::BG)
+                .inner_margin(egui::Margin::symmetric(40, 30)),
+        )
+        .show(ctx, |ui| {
+            egui::ScrollArea::vertical()
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::Image::new(&logo(ui.ctx())).fit_to_exact_size(Vec2::splat(64.0)),
+                        );
+                        ui.add_space(8.0);
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new("PlayCraft").font(theme::strong(30.0)));
+                            ui.label(
+                                RichText::new("Open a video or play a whole folder.")
+                                    .color(theme::MUTED),
+                            );
+                        });
+                    });
+                    ui.add_space(20.0);
+                    ui.horizontal(|ui| {
+                        let main = egui::Button::new(
+                            RichText::new("Open videos")
+                                .font(theme::strong(15.0))
+                                .color(theme::DEEP),
+                        )
+                        .fill(theme::ACCENT)
+                        .min_size(Vec2::new(150.0, 42.0));
+                        if ui.add(main).on_hover_text("Ctrl+O").clicked() {
+                            app.pick_files(ctx, false);
+                        }
+                        let b = egui::Button::new(
+                            RichText::new("Play a folder").font(theme::strong(15.0)),
+                        )
+                        .min_size(Vec2::new(150.0, 42.0));
+                        if ui.add(b).on_hover_text("Ctrl+Shift+O").clicked() {
+                            app.pick_folder(ctx);
+                        }
+                        if app.engine.is_some() {
+                            let b = egui::Button::new(
+                                RichText::new("Back to the video").font(theme::strong(15.0)),
+                            )
+                            .min_size(Vec2::new(150.0, 42.0));
+                            if ui.add(b).clicked() {
+                                app.home = false;
+                            }
+                        }
+                        if let Update::Available(r) = app.updater.state() {
+                            if ui
+                                .link(format!("Version {} is available", r.version))
+                                .clicked()
+                            {
+                                app.dialog = Some(Dialog::Update);
+                            }
+                        }
+                    });
+                    for (title, icon, list) in [
+                        (
+                            "Recent folders",
+                            Icon::Folder,
+                            app.cfg.recent_folders.clone(),
+                        ),
+                        ("Recent videos", Icon::Film, app.cfg.recent_files.clone()),
+                    ] {
+                        if list.is_empty() {
+                            continue;
+                        }
+                        ui.add_space(24.0);
+                        ui.label(RichText::new(title).font(theme::strong(16.0)));
+                        ui.add_space(4.0);
+                        for p in list {
+                            if recent(ui, icon, &p) {
+                                open = Some(p);
+                            }
+                        }
+                    }
+                    if !app.cfg.recent_files.is_empty() {
+                        ui.add_space(12.0);
+                        if ui.link("Clear this list").clicked() {
+                            app.cfg.recent_files.clear();
+                            app.cfg.recent_folders.clear();
+                        }
+                    }
+                });
+        });
+    if let Some(p) = open {
+        if p.exists() {
+            app.open_paths(ctx, vec![p]);
+        } else {
+            app.cfg.recent_files.retain(|x| *x != p);
+            app.cfg.recent_folders.retain(|x| *x != p);
+        }
+    }
+}
+
+fn recent(ui: &mut Ui, icon: Icon, p: &Path) -> bool {
+    let (r, resp) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width().min(760.0), 36.0),
+        Sense::click(),
+    );
+    let name = file_name(p);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name));
+    if resp.hovered() || resp.has_focus() {
+        ui.painter().rect_filled(r, 6.0, theme::RAISED);
+    }
+    theme::paint(
+        ui.painter(),
+        icon,
+        r.left_center() + Vec2::new(18.0, 0.0),
+        18.0,
+        theme::MUTED,
+    );
+    let clip = ui.painter().with_clip_rect(r.shrink2(Vec2::new(8.0, 0.0)));
+    let used = clip.text(
+        r.left_center() + Vec2::new(38.0, 0.0),
+        Align2::LEFT_CENTER,
+        &name,
+        FontId::proportional(14.0),
+        theme::TEXT,
+    );
+    if let Some(dir) = p.parent() {
+        clip.text(
+            Pos2::new(used.right() + 12.0, r.center().y),
+            Align2::LEFT_CENTER,
+            dir.display().to_string(),
+            FontId::proportional(13.0),
+            theme::MUTED,
+        );
+    }
+    resp.clicked()
+}
+
+fn logo(ctx: &egui::Context) -> egui::TextureHandle {
+    let id = egui::Id::new("logo");
+    if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return t;
+    }
+    let img = egui::ColorImage::from_rgba_unmultiplied([160, 160], &crate::icon::rgba(160));
+    let t = ctx.load_texture("logo", img, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|d| d.insert_temp(id, t.clone()));
+    t
+}
+
+pub fn dialogs(app: &mut App, ctx: &egui::Context) {
+    let Some(d) = app.dialog else { return };
+    let title = match d {
+        Dialog::Equalizer => "Equalizer",
+        Dialog::Properties => "Properties",
+        Dialog::Shortcuts => "Keyboard and mouse",
+        Dialog::Update => "Update",
+        Dialog::About => "About PlayCraft",
+    };
+    let mut open = true;
+    egui::Window::new(title)
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+        .frame(egui::Frame::window(&ctx.style()).inner_margin(14))
+        .show(ctx, |ui| match d {
+            Dialog::Equalizer => equalizer(app, ui),
+            Dialog::Properties => properties(app, ui),
+            Dialog::Shortcuts => shortcuts(ui),
+            Dialog::Update => update(app, ui),
+            Dialog::About => {
+                ui.horizontal(|ui| {
+                    ui.add(egui::Image::new(&logo(ctx)).fit_to_exact_size(Vec2::splat(56.0)));
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new(format!("PlayCraft {VERSION}")).font(theme::strong(18.0)),
+                        );
+                        ui.label("A fast video player for Windows 11, written in Rust.");
+                        ui.label(
+                            RichText::new(
+                                "MIT License. Licences of the parts used: THIRD-PARTY-LICENSES.txt",
+                            )
+                            .color(theme::MUTED),
+                        );
+                    });
+                });
+            }
+        });
+    if !open {
+        app.dialog = None;
+    }
+}
+
+fn equalizer(app: &mut App, ui: &mut Ui) {
+    let v = ui.visuals_mut();
+    v.widgets.inactive.bg_fill = theme::LINE;
+    v.slider_trailing_fill = true;
+    let before = (app.cfg.equalizer_on, app.cfg.equalizer);
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut app.cfg.equalizer_on, "On");
+        let name = PRESETS
+            .iter()
+            .find(|p| p.1 == app.cfg.equalizer)
+            .map_or("Custom", |p| p.0);
+        egui::ComboBox::from_id_salt("preset")
+            .width(160.0)
+            .selected_text(name)
+            .show_ui(ui, |ui| {
+                for (n, g) in PRESETS {
+                    if ui.selectable_label(*n == name, *n).clicked() {
+                        app.cfg.equalizer = *g;
+                        app.cfg.equalizer_on = true;
+                    }
+                }
+            });
+    });
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        for (g, hz) in app.cfg.equalizer.iter_mut().zip(BANDS) {
+            ui.vertical(|ui| {
+                ui.set_width(40.0);
+                ui.label(RichText::new(format!("{g:+.0}")).small());
+                let s = egui::Slider::new(g, -MAX_GAIN..=MAX_GAIN)
+                    .vertical()
+                    .show_value(false)
+                    .step_by(0.5);
+                if ui.add(s).changed() {
+                    app.cfg.equalizer_on = true;
+                }
+                let name = if hz >= 1000.0 {
+                    format!("{}k", hz / 1000.0)
+                } else {
+                    hz.to_string()
+                };
+                ui.label(RichText::new(name).small().color(theme::MUTED));
+            });
+        }
+    });
+    if before != (app.cfg.equalizer_on, app.cfg.equalizer) {
+        app.apply_sound();
+    }
+}
+
+fn table(ui: &mut Ui, id: &str, rows: &[(&str, String)]) {
+    egui::Grid::new(id)
+        .num_columns(2)
+        .spacing([24.0, 6.0])
+        .show(ui, |ui| {
+            for (k, v) in rows {
+                ui.label(RichText::new(*k).color(theme::MUTED));
+                ui.add(egui::Label::new(v).wrap_mode(egui::TextWrapMode::Extend));
+                ui.end_row();
+            }
+        });
+}
+
+fn properties(app: &App, ui: &mut Ui) {
+    let (Some(p), Some(i)) = (app.list.current(), &app.info) else {
+        ui.label("No video is open.");
+        return;
+    };
+    let bytes = std::fs::metadata(p).map_or(0, |m| m.len());
+    let mut rows = vec![
+        ("File", file_name(p)),
+        (
+            "Folder",
+            p.parent()
+                .map(|d| d.display().to_string())
+                .unwrap_or_default(),
+        ),
+        ("Size", format!("{:.1} MB", bytes as f64 / 1e6)),
+        ("Length", clock(i.duration)),
+        (
+            "Picture",
+            format!(
+                "{:.0} x {:.0}{}",
+                i.size.0,
+                i.size.1,
+                if i.ten_bit { ", 10 bit" } else { "" }
+            ),
+        ),
+        ("Frame rate", format!("{:.2} per second", i.fps)),
+        ("Video format", i.codec.clone()),
+        (
+            "Decoded by",
+            if i.hardware {
+                "graphics card".into()
+            } else {
+                "processor".into()
+            },
+        ),
+    ];
+    if i.duration > 0.0 {
+        rows.insert(
+            4,
+            (
+                "Bit rate",
+                format!("{:.1} Mbit/s", bytes as f64 * 8.0 / i.duration / 1e6),
+            ),
+        );
+    }
+    let tracks = app
+        .engine
+        .as_ref()
+        .map(|e| e.tracks().0)
+        .unwrap_or_default();
+    let names: Vec<String> = tracks.into_iter().map(|t| t.1).collect();
+    rows.push((
+        "Sound",
+        if names.is_empty() {
+            "none".into()
+        } else {
+            names.join("; ")
+        },
+    ));
+    table(ui, "properties", &rows);
+}
+
+fn shortcuts(ui: &mut Ui) {
+    let rows = [
+        ("Wheel while paused", "one picture back or forward"),
+        ("Ctrl + wheel", "zoom at the mouse"),
+        ("Drag while zoomed", "move the picture"),
+        ("Double-click", "reset the zoom, otherwise full screen"),
+        ("Wheel while playing", "volume"),
+        ("Click, Space", "play or pause"),
+        (", and .", "one picture back or forward"),
+        ("Left / Right", "10 seconds back / 30 seconds forward"),
+        ("Page Up / Page Down", "previous / next video"),
+        ("- / + / Backspace", "slower / faster / normal speed"),
+        ("Up / Down / M", "louder / quieter / mute"),
+        ("0 / R", "whole picture / rotate"),
+        (
+            "F / Ctrl+M / Ctrl+L",
+            "full screen / mini player / playlist",
+        ),
+        ("Ctrl+O / Ctrl+Shift+O", "open videos / play a folder"),
+    ]
+    .map(|(a, b)| (a, b.to_string()));
+    table(ui, "shortcuts", &rows);
+}
+
+fn update(app: &App, ui: &mut Ui) {
+    ui.set_min_width(340.0);
+    let ctx = ui.ctx().clone();
+    ui.label(format!("Installed: version {VERSION}"));
+    match app.updater.state() {
+        Update::Idle | Update::Checking => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Looking for a newer version...");
+            });
+        }
+        Update::UpToDate => {
+            ui.label("PlayCraft is up to date.");
+        }
+        Update::Available(r) => {
+            ui.label(format!("Version {} is available.", r.version));
+            ui.label(
+                RichText::new("PlayCraft downloads the installer, checks it and closes.")
+                    .color(theme::MUTED),
+            );
+            let b = egui::Button::new(RichText::new("Download and install").color(theme::DEEP))
+                .fill(theme::ACCENT);
+            if ui.add(b).clicked() {
+                app.updater.install(&ctx, r);
+            }
+        }
+        Update::Downloading(v) => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(format!("Downloading version {v}..."));
+            });
+        }
+        Update::Failed(m) => {
+            ui.colored_label(theme::DANGER, m);
+            if ui.button("Try again").clicked() {
+                app.updater.check(&ctx, false);
+            }
+        }
+    }
+}

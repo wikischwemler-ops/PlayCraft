@@ -1,0 +1,9 @@
+//! Player logic without Windows or UI.
+
+pub mod config;
+pub mod playlist;
+pub mod sound;
+pub mod subtitles;
+pub mod time;
+pub mod update;
+pub mod view;

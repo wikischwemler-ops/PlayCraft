@@ -1,0 +1,1325 @@
+//! The player window: input, picture, timeline and control bar.
+
+use crate::platform::{self, MediaControls};
+use crate::stats::Stats;
+use crate::theme::{self, icon_button, slider, Icon};
+use crate::updater::{State as Update, Updater};
+use crate::video::Renderer;
+use eframe::egui::{
+    self, Align2, Color32, FontId, Key, Pos2, Rect, Sense, Stroke, Ui, Vec2, ViewportCommand,
+};
+use pc_core::config::{remember, Config};
+use pc_core::playlist::{self, file_name, Playlist, Repeat};
+use pc_core::subtitles::{self, Cue};
+use pc_core::time::{clock, clock_ms};
+use pc_core::view::View;
+use pc_media::engine::{Engine, Info, Status};
+use pc_media::reader::Frame;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Slowest and fastest speed of the slider.
+const SPEED: (f64, f64) = (0.1, 4.0);
+/// Speeds the slider sticks to.
+const SPEED_STOPS: [f64; 7] = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0];
+pub const MIN_SIZE: Vec2 = Vec2::new(480.0, 320.0);
+const MIN_MINI: Vec2 = Vec2::new(320.0, 180.0);
+const HIDE_AFTER: Duration = Duration::from_millis(2500);
+
+pub enum Picked {
+    Files(Vec<PathBuf>),
+    Add(Vec<PathBuf>),
+    Folder(PathBuf),
+    Subtitle(PathBuf),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Dialog {
+    Equalizer,
+    Properties,
+    Shortcuts,
+    Update,
+    About,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Mode {
+    Normal,
+    Full,
+    Mini,
+}
+
+pub struct App {
+    pub cfg: Config,
+    cfg_path: PathBuf,
+    saved: Config,
+    pub list: Playlist,
+    /// Go on with the next file by itself (a folder or several files were opened).
+    auto_next: bool,
+    pub engine: Option<Engine>,
+    /// The next file, already opened so that switching is immediate.
+    upcoming: Option<Engine>,
+    pub info: Option<Info>,
+    failed: Option<String>,
+    /// Files in a row that could not be played and were skipped.
+    skipped: usize,
+    /// The user chose this file in the list, so its error stays in view.
+    pub chosen: bool,
+    frame: Option<Arc<Frame>>,
+    renderer: Renderer,
+    pub view: View,
+    pub turns: u8,
+    pub speed: f64,
+    pub list_open: bool,
+    pub home: bool,
+    pub mode: Mode,
+    normal_size: Vec2,
+    pub dialog: Option<Dialog>,
+    pub cues: Vec<Cue>,
+    pub subtitle_files: Vec<PathBuf>,
+    pub subtitle: Option<PathBuf>,
+    tx: Sender<Picked>,
+    rx: Receiver<Picked>,
+    pub updater: Updater,
+    media: Option<MediaControls>,
+    media_state: (Option<PathBuf>, bool),
+    awake: bool,
+    /// Parts of a wheel notch from fine touchpads and wheels.
+    wheel: f32,
+    scrub_playing: Option<bool>,
+    /// A single click plays or pauses only if no second click follows.
+    click_at: Option<Instant>,
+    /// A menu was open in the last update, so a click only closes it.
+    menu_open: bool,
+    active_at: Instant,
+    note: Option<(String, Instant)>,
+    stats: Stats,
+    #[cfg(feature = "uitest")]
+    script: Option<crate::uitest::Script>,
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>, files: Vec<PathBuf>) -> App {
+        theme::install(&cc.egui_ctx);
+        cc.egui_ctx
+            .send_viewport_cmd(ViewportCommand::SetTheme(egui::SystemTheme::Dark));
+        let cfg_path = Config::default_path();
+        let cfg = Config::load(&cfg_path);
+        let (tx, rx) = channel();
+        let ctx = cc.egui_ctx.clone();
+        let media =
+            hwnd(cc).and_then(|h| MediaControls::new(h, move || ctx.request_repaint()).ok());
+        let mut app = App {
+            saved: cfg.clone(),
+            cfg,
+            cfg_path,
+            list: Playlist::default(),
+            auto_next: false,
+            engine: None,
+            upcoming: None,
+            info: None,
+            failed: None,
+            skipped: 0,
+            chosen: false,
+            frame: None,
+            renderer: Renderer::default(),
+            view: View::default(),
+            turns: 0,
+            speed: 1.0,
+            list_open: false,
+            home: true,
+            mode: Mode::Normal,
+            normal_size: Vec2::new(1180.0, 760.0),
+            dialog: None,
+            cues: Vec::new(),
+            subtitle_files: Vec::new(),
+            subtitle: None,
+            tx,
+            rx,
+            updater: Updater::default(),
+            media,
+            media_state: (None, false),
+            awake: false,
+            wheel: 0.0,
+            scrub_playing: None,
+            click_at: None,
+            menu_open: false,
+            active_at: Instant::now(),
+            note: None,
+            stats: Stats::new(),
+            #[cfg(feature = "uitest")]
+            script: crate::uitest::Script::from_env(),
+        };
+        app.list.repeat = app.cfg.repeat;
+        app.list.set_shuffle(app.cfg.shuffle, seed());
+        if app.cfg.check_updates {
+            app.updater.check(&cc.egui_ctx, true);
+        }
+        app.open_paths(&cc.egui_ctx, files);
+        app
+    }
+
+    pub fn note(&mut self, text: impl Into<String>) {
+        self.note = Some((text.into(), Instant::now()));
+    }
+
+    fn gains(&self) -> [f32; 10] {
+        if self.cfg.equalizer_on {
+            self.cfg.equalizer
+        } else {
+            [0.0; 10]
+        }
+    }
+
+    pub fn apply_sound(&self) {
+        if let Some(e) = &self.engine {
+            e.set_volume(if self.cfg.muted { 0.0 } else { self.cfg.volume });
+            e.set_equalizer(self.gains());
+        }
+    }
+
+    // ---- opening ----
+
+    fn load(&self, ctx: &egui::Context, path: &Path) -> Engine {
+        let ctx = ctx.clone();
+        Engine::open(path, self.cfg.hardware, move || ctx.request_repaint())
+    }
+
+    /// Opens files and folders from the command line, the dialogs or dropped ones.
+    pub fn open_paths(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>) {
+        if let [one] = paths.as_slice() {
+            if one.is_dir() {
+                return self.open_folder(ctx, one);
+            }
+            if self.engine.is_some() && is_subtitle(one) {
+                return self.load_subtitle(Some(one.clone()));
+            }
+            // one file: its folder is the list, so previous and next work
+            let mut all = one
+                .parent()
+                .and_then(|d| playlist::videos_in(d).ok())
+                .unwrap_or_default();
+            if !all.contains(one) {
+                all = vec![one.clone()];
+            }
+            let at = all.iter().position(|p| p == one).unwrap_or(0);
+            self.list.set(all, at);
+            self.auto_next = false;
+            return self.open_current(ctx, true);
+        }
+        let mut files = Vec::new();
+        for p in paths {
+            if p.is_dir() {
+                files.extend(playlist::videos_in(&p).unwrap_or_default());
+            } else if playlist::is_video(&p) {
+                files.push(p);
+            }
+        }
+        if !files.is_empty() {
+            files.sort_by(|a, b| playlist::natural_cmp(&file_name(a), &file_name(b)));
+            self.chosen = false;
+            self.list.set(files, 0);
+            self.auto_next = true;
+            self.list_open = true;
+            self.open_current(ctx, true);
+        }
+    }
+
+    pub fn open_folder(&mut self, ctx: &egui::Context, dir: &Path) {
+        match playlist::videos_in(dir) {
+            Ok(v) if !v.is_empty() => {
+                self.chosen = false;
+                remember(&mut self.cfg.recent_folders, dir);
+                self.list.set(v, 0);
+                self.auto_next = true;
+                self.list_open = true;
+                self.open_current(ctx, true);
+            }
+            Ok(_) => self.note("There are no videos in this folder"),
+            Err(e) => self.note(format!("Cannot read the folder: {e}")),
+        }
+    }
+
+    pub fn open_current(&mut self, ctx: &egui::Context, play: bool) {
+        let Some(path) = self.list.current().cloned() else {
+            return;
+        };
+        let e = match self.upcoming.take() {
+            Some(e) if e.path == path => e,
+            _ => self.load(ctx, &path),
+        };
+        e.set_speed(self.speed);
+        if play {
+            e.play();
+        }
+        self.engine = Some(e);
+        self.apply_sound();
+        self.info = None;
+        self.failed = None;
+        self.home = false;
+        self.view = View::default();
+        self.turns = 0;
+        self.scrub_playing = None;
+        self.subtitle_files = subtitles::sidecars(&path);
+        self.load_subtitle(self.subtitle_files.first().cloned());
+        remember(&mut self.cfg.recent_files, &path);
+        ctx.send_viewport_cmd(ViewportCommand::Title(format!(
+            "{} - PlayCraft",
+            file_name(&path)
+        )));
+        ctx.request_repaint();
+    }
+
+    pub fn go(&mut self, ctx: &egui::Context, step: isize) {
+        if self.list.go(step) {
+            self.chosen = false;
+            self.open_current(ctx, true);
+        }
+    }
+
+    pub fn load_subtitle(&mut self, path: Option<PathBuf>) {
+        self.cues = Vec::new();
+        self.subtitle = None;
+        if let Some(p) = path {
+            match subtitles::load(&p) {
+                Ok(c) if !c.is_empty() => {
+                    self.cues = c;
+                    if !self.subtitle_files.contains(&p) {
+                        self.subtitle_files.push(p.clone());
+                    }
+                    self.subtitle = Some(p);
+                }
+                Ok(_) => self.note("This file has no subtitles PlayCraft can read"),
+                Err(e) => self.note(format!("Cannot read the subtitles: {e}")),
+            }
+        }
+    }
+
+    /// File dialogs run in their own thread, so the video goes on.
+    fn dialog(
+        &self,
+        ctx: &egui::Context,
+        pick: impl FnOnce(rfd::FileDialog) -> Option<Picked> + Send + 'static,
+    ) {
+        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        let dir = self
+            .list
+            .current()
+            .or(self.cfg.recent_files.first())
+            .and_then(|p| p.parent().map(Path::to_path_buf));
+        std::thread::spawn(move || {
+            let mut d = rfd::FileDialog::new();
+            if let Some(dir) = dir.filter(|d| d.is_dir()) {
+                d = d.set_directory(dir);
+            }
+            if let Some(p) = pick(d) {
+                let _ = tx.send(p);
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    pub fn pick_files(&self, ctx: &egui::Context, add: bool) {
+        self.dialog(ctx, move |d| {
+            let v = d
+                .add_filter("Videos", playlist::VIDEO_EXTENSIONS)
+                .add_filter("All files", &["*"])
+                .set_title(if add { "Add videos" } else { "Open videos" })
+                .pick_files()?;
+            Some(if add {
+                Picked::Add(v)
+            } else {
+                Picked::Files(v)
+            })
+        });
+    }
+
+    pub fn pick_folder(&self, ctx: &egui::Context) {
+        self.dialog(ctx, |d| {
+            d.set_title("Play a folder")
+                .pick_folder()
+                .map(Picked::Folder)
+        });
+    }
+
+    pub fn pick_subtitle(&self, ctx: &egui::Context) {
+        self.dialog(ctx, |d| {
+            d.add_filter("Subtitles", &["srt", "vtt"])
+                .set_title("Choose a subtitle file")
+                .pick_file()
+                .map(Picked::Subtitle)
+        });
+    }
+
+    // ---- actions ----
+
+    fn toggle(&mut self) {
+        if let Some(e) = &self.engine {
+            e.toggle();
+        }
+    }
+
+    fn skip(&mut self, secs: f64) {
+        if let Some(e) = &self.engine {
+            e.seek(e.position() + secs);
+        }
+    }
+
+    fn step(&mut self, n: i64) {
+        if let Some(e) = &self.engine {
+            self.stats.step();
+            e.step(n);
+        }
+    }
+
+    pub fn set_speed(&mut self, v: f64) {
+        self.speed = v.clamp(SPEED.0, SPEED.1);
+        if let Some(e) = &self.engine {
+            e.set_speed(self.speed);
+        }
+    }
+
+    fn change_volume(&mut self, d: f32) {
+        self.cfg.volume = (self.cfg.volume + d).clamp(0.0, 1.0);
+        self.cfg.muted = false;
+        self.apply_sound();
+        self.note(format!("Volume {:.0} %", self.cfg.volume * 100.0));
+    }
+
+    pub fn cycle_repeat(&mut self) {
+        self.list.repeat = self.list.repeat.cycle();
+        self.cfg.repeat = self.list.repeat;
+    }
+
+    fn toggle_shuffle(&mut self) {
+        self.cfg.shuffle = !self.cfg.shuffle;
+        self.list.set_shuffle(self.cfg.shuffle, seed());
+        self.upcoming = None;
+    }
+
+    pub fn go_home(&mut self, ctx: &egui::Context) {
+        if let Some(e) = &self.engine {
+            e.pause();
+        }
+        self.set_mode(ctx, Mode::Normal);
+        self.home = true;
+    }
+
+    pub fn set_mode(&mut self, ctx: &egui::Context, mode: Mode) {
+        if mode == self.mode {
+            return;
+        }
+        if self.mode == Mode::Normal {
+            self.normal_size = ctx.screen_rect().size();
+        }
+        let send = |c| ctx.send_viewport_cmd(c);
+        if self.mode == Mode::Mini {
+            send(ViewportCommand::WindowLevel(egui::WindowLevel::Normal));
+            send(ViewportCommand::Decorations(true));
+            send(ViewportCommand::InnerSize(self.normal_size));
+        }
+        let least = if mode == Mode::Mini {
+            MIN_MINI
+        } else {
+            MIN_SIZE
+        };
+        send(ViewportCommand::MinInnerSize(least));
+        send(ViewportCommand::Fullscreen(mode == Mode::Full));
+        if mode == Mode::Mini {
+            let (w, h) = self.picture_size().unwrap_or((16.0, 9.0));
+            let k = (420.0 / w).min(420.0 / h);
+            send(ViewportCommand::Decorations(false));
+            send(ViewportCommand::InnerSize(Vec2::new(
+                (w * k).max(320.0),
+                (h * k).max(180.0),
+            )));
+            send(ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop));
+        }
+        self.mode = mode;
+        self.view = View::default();
+    }
+
+    /// Size of the picture as shown at 100 %.
+    pub fn picture_size(&self) -> Option<(f32, f32)> {
+        let (w, h) = self.frame.as_ref()?.format.display_size();
+        Some(if self.turns % 2 == 1 { (h, w) } else { (w, h) })
+    }
+
+    fn keys(&mut self, ctx: &egui::Context) {
+        if ctx.wants_keyboard_input() {
+            return;
+        }
+        let pressed: Vec<(Key, egui::Modifiers)> = ctx.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } => Some((*key, *modifiers)),
+                    _ => None,
+                })
+                .collect()
+        });
+        for (k, m) in pressed {
+            let playing_view = !self.home;
+            match (m.command, m.shift, k) {
+                (true, false, Key::O) => self.pick_files(ctx, false),
+                (true, true, Key::O) => self.pick_folder(ctx),
+                (true, _, Key::M) if playing_view => {
+                    let to = if self.mode == Mode::Mini {
+                        Mode::Normal
+                    } else {
+                        Mode::Mini
+                    };
+                    self.set_mode(ctx, to);
+                }
+                (true, _, Key::L) => self.list_open = !self.list_open,
+                (true, _, Key::I) if playing_view => self.dialog = Some(Dialog::Properties),
+                (true, _, Key::E) => self.dialog = Some(Dialog::Equalizer),
+                (false, _, Key::F1) => self.dialog = Some(Dialog::Shortcuts),
+                (false, _, Key::Escape) => {
+                    if self.dialog.take().is_none() {
+                        self.set_mode(ctx, Mode::Normal);
+                    }
+                }
+                _ if !playing_view => {}
+                (false, _, Key::Space | Key::K) => self.toggle(),
+                (false, _, Key::ArrowLeft) => self.skip(-10.0),
+                (false, _, Key::ArrowRight) => self.skip(30.0),
+                (false, _, Key::Comma) => self.step(-1),
+                (false, _, Key::Period) => self.step(1),
+                (false, _, Key::Home) => {
+                    if let Some(e) = &self.engine {
+                        e.seek(0.0);
+                    }
+                }
+                (false, _, Key::ArrowUp) => self.change_volume(0.05),
+                (false, _, Key::ArrowDown) => self.change_volume(-0.05),
+                (false, _, Key::M) => {
+                    self.cfg.muted = !self.cfg.muted;
+                    self.apply_sound();
+                }
+                (false, _, Key::PageDown | Key::N) => self.go(ctx, 1),
+                (false, _, Key::PageUp | Key::P) => self.go(ctx, -1),
+                (false, _, Key::F | Key::F11) => {
+                    let to = if self.mode == Mode::Full {
+                        Mode::Normal
+                    } else {
+                        Mode::Full
+                    };
+                    self.set_mode(ctx, to);
+                }
+                (_, _, Key::Num0) => self.view = View::default(),
+                (false, _, Key::Minus) => self.nudge_speed(-1),
+                (false, _, Key::Plus | Key::Equals) => self.nudge_speed(1),
+                (false, _, Key::Backspace) => self.set_speed(1.0),
+                (false, _, Key::R) => {
+                    self.turns = (self.turns + 1) % 4;
+                    self.view = View::default();
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Next slower or faster stop of the speed slider.
+    fn nudge_speed(&mut self, dir: i32) {
+        let mut stops = vec![SPEED.0];
+        stops.extend(SPEED_STOPS);
+        stops.push(SPEED.1);
+        let v = if dir > 0 {
+            stops.iter().find(|s| **s > self.speed + 1e-6)
+        } else {
+            stops.iter().rev().find(|s| **s < self.speed - 1e-6)
+        };
+        if let Some(v) = v {
+            self.set_speed(*v);
+            self.note(format!("Speed {}", speed_text(self.speed)));
+        }
+    }
+
+    /// The wheel over the picture: zoom with Ctrl, single pictures while paused,
+    /// volume while playing.
+    fn wheel(&mut self, ctx: &egui::Context, area: Rect) {
+        let events: Vec<(egui::MouseWheelUnit, f32, bool)> = ctx.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::MouseWheel {
+                        unit,
+                        delta,
+                        modifiers,
+                    } => Some((*unit, delta.y, modifiers.ctrl || i.modifiers.ctrl)),
+                    _ => None,
+                })
+                .collect()
+        });
+        let Some(mouse) = ctx.pointer_latest_pos() else {
+            return;
+        };
+        for (unit, dy, ctrl) in events {
+            let notches = match unit {
+                egui::MouseWheelUnit::Line => dy,
+                egui::MouseWheelUnit::Point => dy / 50.0,
+                egui::MouseWheelUnit::Page => dy * 3.0,
+            };
+            if ctrl {
+                if let Some(pic) = self.picture_size() {
+                    let at = mouse - area.min;
+                    let win = (area.width(), area.height());
+                    self.view
+                        .zoom_at(1.2f32.powf(notches), (at.x, at.y), win, pic);
+                }
+                continue;
+            }
+            if self.engine.as_ref().is_some_and(Engine::is_playing) {
+                self.wheel = 0.0;
+                self.change_volume(notches * 0.05);
+                continue;
+            }
+            if self.wheel.signum() != notches.signum() {
+                self.wheel = 0.0;
+            }
+            self.wheel += notches;
+            let whole = self.wheel.trunc();
+            self.wheel -= whole;
+            if whole != 0.0 {
+                // towards you goes forward, like scrolling down a page
+                let dir = if self.cfg.wheel_reversed { 1 } else { -1 };
+                self.step(whole as i64 * dir);
+            }
+        }
+    }
+
+    // ---- drawing ----
+
+    fn picture(&mut self, ui: &mut Ui) {
+        let area = ui.max_rect();
+        let ctx = ui.ctx().clone();
+        ui.painter().rect_filled(area, 0.0, Color32::BLACK);
+        let resp = ui.interact(area, ui.id().with("picture"), Sense::click_and_drag());
+        resp.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Other, true, "Video picture")
+        });
+        if resp.contains_pointer() && self.dialog.is_none() {
+            self.wheel(&ctx, area);
+        }
+        let win = (area.width(), area.height());
+        let zoomed = !self.view.is_reset();
+        if let Some(pic) = self.picture_size() {
+            self.view.clamp(win, pic);
+            if resp.dragged() && zoomed {
+                let d = resp.drag_delta();
+                self.view.pan(d.x, d.y, win, pic);
+                ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+            } else if resp.drag_started() && self.mode == Mode::Mini {
+                ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+            }
+        }
+        if resp.double_clicked() {
+            self.click_at = None;
+            if zoomed {
+                self.view = View::default();
+            } else {
+                let to = if self.mode == Mode::Normal {
+                    Mode::Full
+                } else {
+                    Mode::Normal
+                };
+                self.set_mode(&ctx, to);
+            }
+        } else if resp.clicked() && !self.menu_open {
+            self.click_at = Some(Instant::now());
+        }
+        if let Some(t) = self.click_at {
+            let wait = Duration::from_millis(260);
+            if t.elapsed() >= wait {
+                self.click_at = None;
+                self.toggle();
+            } else {
+                ctx.request_repaint_after(wait - t.elapsed());
+            }
+        }
+        if let (Some(f), Some(pic)) = (self.frame.clone(), self.picture_size()) {
+            let place = self.view.place(win, pic);
+            self.renderer
+                .paint(ui.painter(), area, f, self.turns, place);
+            self.subtitles(ui, area, place);
+        }
+        if let Some(e) = &self.failed {
+            let p = ui.painter();
+            p.text(
+                area.center() - Vec2::new(0.0, 14.0),
+                Align2::CENTER_CENTER,
+                "This video cannot be played",
+                theme::strong(18.0),
+                theme::TEXT,
+            );
+            let g = p.layout(
+                e.clone(),
+                FontId::proportional(14.0),
+                theme::MUTED,
+                area.width() * 0.8,
+            );
+            p.galley(
+                area.center() + Vec2::new(-g.size().x / 2.0, 8.0),
+                g,
+                theme::MUTED,
+            );
+        }
+        if zoomed {
+            let label = format!("{:.0} %", self.view.zoom * 100.0);
+            self.badge(
+                ui,
+                area.right_top() + Vec2::new(-14.0, 14.0),
+                Align2::RIGHT_TOP,
+                &label,
+            );
+        }
+        if let Some((t, at)) = &self.note {
+            let left = Duration::from_millis(1800).saturating_sub(at.elapsed());
+            if left.is_zero() {
+                self.note = None;
+            } else {
+                self.badge(
+                    ui,
+                    area.center_top() + Vec2::new(0.0, 14.0),
+                    Align2::CENTER_TOP,
+                    &t.clone(),
+                );
+                ctx.request_repaint_after(left);
+            }
+        }
+    }
+
+    fn badge(&self, ui: &Ui, at: Pos2, align: Align2, text: &str) {
+        let g = ui
+            .painter()
+            .layout_no_wrap(text.into(), FontId::proportional(14.0), theme::TEXT);
+        let r = align.anchor_size(at, g.size() + Vec2::new(20.0, 10.0));
+        ui.painter()
+            .rect_filled(r, 6.0, Color32::from_black_alpha(190));
+        ui.painter()
+            .galley(r.min + Vec2::new(10.0, 5.0), g, theme::TEXT);
+    }
+
+    fn subtitles(&self, ui: &Ui, area: Rect, place: pc_core::view::Area) {
+        let Some(e) = &self.engine else { return };
+        let Some(text) = subtitles::at(&self.cues, e.position()) else {
+            return;
+        };
+        let size = (area.height() * 0.045).clamp(14.0, 60.0) * self.cfg.subtitle_size;
+        let g = ui.painter().layout(
+            text,
+            FontId::proportional(size),
+            Color32::WHITE,
+            area.width() * 0.9,
+        );
+        // inside the picture, or at the window edge when zoomed in
+        let bottom = (area.top() + place.1 + place.3).min(area.bottom()) - size * 0.7;
+        let r = Rect::from_center_size(
+            Pos2::new(area.center().x, bottom - g.size().y / 2.0),
+            g.size() + Vec2::new(size, size * 0.4),
+        );
+        ui.painter()
+            .rect_filled(r, 4.0, Color32::from_black_alpha(165));
+        ui.painter()
+            .galley(r.min + Vec2::new(size / 2.0, size * 0.2), g, Color32::WHITE);
+    }
+
+    fn timeline(&mut self, ui: &mut Ui) {
+        let Some(e) = &self.engine else { return };
+        let duration = self.info.as_ref().map_or(0.0, |i| i.duration);
+        let pos = e.position();
+        let playing = e.is_playing();
+        let text = |ui: &mut Ui, t: String, w: f32| {
+            let (r, _) = ui.allocate_exact_size(Vec2::new(w, 22.0), Sense::hover());
+            ui.painter().text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                t,
+                FontId::proportional(13.0),
+                theme::TEXT,
+            );
+        };
+        let small = self.mode == Mode::Mini;
+        let left = if playing { clock(pos) } else { clock_ms(pos) };
+        text(ui, left, if small { 80.0 } else { 88.0 });
+        let w = (ui.available_width() - 70.0).max(40.0);
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 22.0), Sense::click_and_drag());
+        resp.widget_info(|| egui::WidgetInfo::slider(true, pos, "Position"));
+        text(ui, clock(duration), 58.0);
+        let track = r.shrink2(Vec2::new(8.0, 0.0));
+        let share = |t: f64| {
+            if duration > 0.0 {
+                (t / duration).clamp(0.0, 1.0) as f32
+            } else {
+                0.0
+            }
+        };
+        let x = egui::lerp(track.x_range(), share(pos));
+        let y = r.center().y;
+        let half = if resp.hovered() || resp.dragged() {
+            3.0
+        } else {
+            2.0
+        };
+        let bar =
+            |a: f32, b: f32| Rect::from_min_max(Pos2::new(a, y - half), Pos2::new(b, y + half));
+        ui.painter()
+            .rect_filled(bar(track.left(), track.right()), 2.0, theme::LINE);
+        ui.painter()
+            .rect_filled(bar(track.left(), x), 2.0, theme::ACCENT);
+        ui.painter()
+            .circle_filled(Pos2::new(x, y), half + 4.0, theme::TEXT);
+        let at = |p: Pos2| ((p.x - track.left()) / track.width()).clamp(0.0, 1.0) as f64 * duration;
+        if let Some(p) = resp.hover_pos() {
+            let t = clock(at(p));
+            let g = ui
+                .painter()
+                .layout_no_wrap(t, FontId::proportional(13.0), theme::TEXT);
+            let b = Rect::from_center_size(
+                Pos2::new(p.x, r.top() - 14.0),
+                g.size() + Vec2::new(12.0, 6.0),
+            );
+            let top = ui
+                .ctx()
+                .layer_painter(egui::LayerId::new(egui::Order::Tooltip, resp.id));
+            top.rect_filled(b, 4.0, theme::RAISED);
+            top.galley(b.min + Vec2::new(6.0, 3.0), g, theme::TEXT);
+        }
+        // while dragging the video stands still and follows the mouse
+        if resp.drag_started() {
+            self.scrub_playing = Some(playing);
+            e.pause();
+        }
+        if resp.dragged() || resp.clicked() {
+            if let Some(p) = resp.interact_pointer_pos() {
+                if resp.clicked() || resp.drag_delta() != Vec2::ZERO || resp.drag_started() {
+                    e.seek(at(p));
+                }
+            }
+        }
+        if resp.drag_stopped() && self.scrub_playing.take() == Some(true) {
+            e.play();
+        }
+    }
+
+    fn controls(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let playing = self.engine.as_ref().is_some_and(Engine::is_playing);
+        let mini = self.mode == Mode::Mini;
+        ui.spacing_mut().item_spacing = Vec2::new(2.0, 2.0);
+        ui.horizontal(|ui| self.timeline(ui));
+        let (row, _) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 46.0), Sense::hover());
+        let part = |r: Rect, l: egui::Layout| egui::UiBuilder::new().max_rect(r).layout(l);
+        let ltr = egui::Layout::left_to_right(egui::Align::Center);
+        let rtl = egui::Layout::right_to_left(egui::Align::Center);
+
+        // middle: transport
+        // too narrow for one row: speed and the other buttons go below
+        let narrow = !mini && row.width() < 860.0;
+        let low = if narrow {
+            ui.allocate_exact_size(Vec2::new(row.width(), 40.0), Sense::hover())
+                .0
+        } else {
+            row
+        };
+        let half = if mini { 84.0 } else { 160.0 };
+        let mid = Rect::from_center_size(row.center(), Vec2::new(half * 2.0, row.height()));
+        let mut ui_mid = ui.new_child(part(mid, ltr));
+        let u = &mut ui_mid;
+        u.spacing_mut().item_spacing.x = 6.0;
+        if !mini && icon_button(u, Icon::Shuffle, "Shuffle", self.cfg.shuffle, true).clicked() {
+            self.toggle_shuffle();
+        }
+        if !mini
+            && icon_button(
+                u,
+                Icon::Previous,
+                "Previous video (Page Up)",
+                false,
+                self.list.has(-1),
+            )
+            .clicked()
+        {
+            self.go(&ctx, -1);
+        }
+        if icon_button(u, Icon::Back10, "Back 10 seconds (Left)", false, true).clicked() {
+            self.skip(-10.0);
+        }
+        let (r, resp) = u.allocate_exact_size(Vec2::splat(46.0), Sense::click());
+        let tip = if playing {
+            "Pause (Space)"
+        } else {
+            "Play (Space)"
+        };
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
+        let fill = if resp.hovered() {
+            theme::ACCENT.gamma_multiply(1.15)
+        } else {
+            theme::ACCENT
+        };
+        u.painter().rect_filled(r.shrink(1.0), 13.0, fill);
+        theme::paint(
+            u.painter(),
+            if playing { Icon::Pause } else { Icon::Play },
+            r.center(),
+            24.0,
+            theme::DEEP,
+        );
+        if resp.on_hover_text(tip).clicked() {
+            self.toggle();
+        }
+        if icon_button(
+            u,
+            Icon::Forward30,
+            "Forward 30 seconds (Right)",
+            false,
+            true,
+        )
+        .clicked()
+        {
+            self.skip(30.0);
+        }
+        if !mini
+            && icon_button(
+                u,
+                Icon::Next,
+                "Next video (Page Down)",
+                false,
+                self.list.has(1),
+            )
+            .clicked()
+        {
+            self.go(&ctx, 1);
+        }
+        let (icon, tip) = match self.list.repeat {
+            Repeat::Off => (Icon::Repeat, "Repeat: off"),
+            Repeat::All => (Icon::Repeat, "Repeat: all videos"),
+            Repeat::One => (Icon::RepeatOne, "Repeat: this video"),
+        };
+        if !mini && icon_button(u, icon, tip, self.list.repeat != Repeat::Off, true).clicked() {
+            self.cycle_repeat();
+        }
+
+        // right: sound, subtitles, list, window
+        let split = low.left() + (low.width() * 0.42).max(205.0);
+        let edge = if narrow { split } else { mid.right() + 8.0 };
+        let right = Rect::from_min_max(Pos2::new(edge, low.top()), low.max);
+        let mut ui_right = ui.new_child(part(right, rtl));
+        let u = &mut ui_right;
+        let badge = matches!(self.updater.state(), Update::Available(_));
+        if !mini {
+            let more = icon_button(u, Icon::More, "More options", false, true);
+            if badge {
+                u.painter().circle_filled(
+                    more.rect.right_top() + Vec2::new(-8.0, 9.0),
+                    4.0,
+                    theme::DANGER,
+                );
+            }
+            crate::panels::more_menu(self, u, &more);
+        }
+        if !mini {
+            let full = self.mode == Mode::Full;
+            let (i, t) = if full {
+                (Icon::Window, "Leave full screen (Esc)")
+            } else {
+                (Icon::Full, "Full screen (F)")
+            };
+            if icon_button(u, i, t, false, true).clicked() {
+                self.set_mode(&ctx, if full { Mode::Normal } else { Mode::Full });
+            }
+        }
+        let tip = if mini {
+            "Leave mini player (Ctrl+M)"
+        } else {
+            "Mini player (Ctrl+M)"
+        };
+        if icon_button(u, Icon::Mini, tip, mini, true).clicked() {
+            self.set_mode(&ctx, if mini { Mode::Normal } else { Mode::Mini });
+        }
+        if !mini {
+            if icon_button(u, Icon::List, "Playlist (Ctrl+L)", self.list_open, true).clicked() {
+                self.list_open = !self.list_open;
+            }
+            let s = icon_button(
+                u,
+                Icon::Subtitles,
+                "Subtitles and sound track",
+                self.subtitle.is_some(),
+                true,
+            );
+            crate::panels::subtitle_menu(self, u, &s);
+            if right.width() > 290.0 {
+                let v = if self.cfg.muted { 0.0 } else { self.cfg.volume };
+                let (resp, new) = slider(u, 92.0, v, &[], "Volume");
+                if let Some(n) = new {
+                    self.cfg.volume = n;
+                    self.cfg.muted = false;
+                    self.apply_sound();
+                }
+                resp.on_hover_text(format!("Volume {:.0} %", v * 100.0));
+            }
+            let silent = self.cfg.muted || self.cfg.volume == 0.0;
+            let i = if silent { Icon::Muted } else { Icon::Volume };
+            if icon_button(
+                u,
+                i,
+                if silent { "Sound on (M)" } else { "Mute (M)" },
+                false,
+                true,
+            )
+            .clicked()
+            {
+                self.cfg.muted = !self.cfg.muted;
+                self.apply_sound();
+            }
+        }
+
+        // left: start page and speed
+        let edge = if narrow { split } else { mid.left() - 8.0 };
+        let left = Rect::from_min_max(low.min, Pos2::new(edge, low.bottom()));
+        if mini {
+            return;
+        }
+        let mut ui_left = ui.new_child(part(left, ltr));
+        let u = &mut ui_left;
+        if icon_button(u, Icon::Home, "Start page", false, true).clicked() {
+            self.go_home(&ctx);
+        }
+        self.speed_slider(u, left);
+    }
+
+    /// Always visible: slow motion on the left, fast on the right, 1x marked.
+    fn speed_slider(&mut self, ui: &mut Ui, room: Rect) {
+        let (lo, hi) = (SPEED.0.ln(), SPEED.1.ln());
+        let to_share = |v: f64| ((v.ln() - lo) / (hi - lo)) as f32;
+        let width = (room.width() - 36.0 - 116.0).clamp(60.0, 190.0);
+        ui.add_space(6.0);
+        ui.label("Speed");
+        let (resp, new) = slider(ui, width, to_share(self.speed), &[to_share(1.0)], "Speed");
+        if let Some(s) = new.filter(|_| !resp.double_clicked()) {
+            let v = (lo + s as f64 * (hi - lo)).exp();
+            let near = SPEED_STOPS
+                .iter()
+                .find(|p| (to_share(**p) - s).abs() * width < 5.0);
+            self.set_speed(near.copied().unwrap_or((v * 100.0).round() / 100.0));
+        }
+        if resp.double_clicked() {
+            self.set_speed(1.0);
+        }
+        resp.on_hover_text("Playback speed (- and +), double-click for normal speed");
+        let normal = (self.speed - 1.0).abs() < 1e-6;
+        let b = egui::Button::new(
+            egui::RichText::new(speed_text(self.speed)).color(if normal {
+                theme::MUTED
+            } else {
+                theme::ACCENT
+            }),
+        )
+        .frame(false);
+        if ui.add(b).on_hover_text("Back to normal speed").clicked() {
+            self.set_speed(1.0);
+        }
+    }
+
+    // ---- once per update ----
+
+    fn background(&mut self, ctx: &egui::Context) {
+        while let Ok(p) = self.rx.try_recv() {
+            match p {
+                Picked::Files(v) => self.open_paths(ctx, v),
+                Picked::Folder(d) => self.open_folder(ctx, &d),
+                Picked::Subtitle(s) => self.load_subtitle(Some(s)),
+                Picked::Add(v) => {
+                    let first = self.list.is_empty();
+                    self.list.add(v);
+                    self.auto_next = true;
+                    self.upcoming = None;
+                    if first {
+                        self.open_current(ctx, true);
+                    }
+                }
+            }
+        }
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .filter_map(|f| f.path.clone())
+                .collect()
+        });
+        if !dropped.is_empty() {
+            self.open_paths(ctx, dropped);
+        }
+        let mut keys = Vec::new();
+        if let Some(m) = &self.media {
+            while let Ok(k) = m.keys.try_recv() {
+                keys.push(k);
+            }
+        }
+        for k in keys {
+            use windows::Media::SystemMediaTransportControlsButton as B;
+            match (k, &self.engine) {
+                (B::Play, Some(e)) => e.play(),
+                (B::Pause, Some(e)) => e.pause(),
+                (B::Next, _) => self.go(ctx, 1),
+                (B::Previous, _) => self.go(ctx, -1),
+                _ => {}
+            }
+        }
+        if self.updater.take_quit() {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
+
+        let Some(e) = &self.engine else { return };
+        if self.info.is_none() && self.failed.is_none() {
+            match e.status() {
+                Status::Ready(i) => {
+                    self.info = Some(i);
+                    self.skipped = 0;
+                }
+                Status::Failed(m) => {
+                    self.failed = Some(m);
+                    self.frame = None;
+                    // a folder goes on after a broken file, but not round and round
+                    let more = self.skipped + 1 < self.list.items().len();
+                    if self.auto_next && !self.chosen && more && self.list.has(1) {
+                        let name = self.list.current().map(|p| file_name(p));
+                        self.skipped += 1;
+                        self.go(ctx, 1);
+                        self.note(format!(
+                            "Skipped, cannot be played: {}",
+                            name.unwrap_or_default()
+                        ));
+                        return;
+                    }
+                }
+                Status::Loading => {}
+            }
+        } else if let Status::Failed(m) = e.status() {
+            self.failed = Some(m);
+        }
+        if let Some(f) = e.frame() {
+            self.frame = Some(f);
+        }
+        let playing = e.is_playing();
+        if e.take_ended() {
+            let alone = self.list.items().len() == 1 && self.list.repeat == Repeat::All;
+            if self.list.repeat == Repeat::One || alone {
+                e.play();
+            } else if self.auto_next || self.list.repeat == Repeat::All {
+                self.go(ctx, 1);
+            }
+        }
+        // open the next file early, once the current one runs
+        let next = self
+            .list
+            .peek(1)
+            .filter(|p| Some(*p) != self.list.current())
+            .cloned();
+        if let Some(n) = next {
+            let there = self.upcoming.as_ref().is_some_and(|u| u.path == n);
+            if !there && self.info.is_some() && self.engine.as_ref().is_some_and(Engine::is_settled)
+            {
+                self.upcoming = Some(self.load(ctx, &n));
+            }
+        }
+        if playing != self.awake {
+            self.awake = playing;
+            platform::keep_awake(playing);
+        }
+        let state = (self.list.current().cloned(), playing);
+        if state != self.media_state {
+            if let Some(m) = &self.media {
+                m.update(state.0.as_deref().map(file_name).as_deref(), playing);
+            }
+            self.media_state = state;
+        }
+    }
+}
+
+impl eframe::App for App {
+    #[cfg(feature = "uitest")]
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if let Some(s) = &mut self.script {
+            s.feed(ctx, raw);
+        }
+    }
+
+    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        let began = Instant::now();
+        self.background(ctx);
+        self.keys(ctx);
+        let playing = self.engine.as_ref().is_some_and(Engine::is_playing);
+        let moved = ctx.input(|i| {
+            i.pointer.delta() != Vec2::ZERO || i.pointer.any_down() || !i.events.is_empty()
+        });
+        if moved {
+            self.active_at = began;
+        }
+        let bar = egui::Frame::NONE
+            .fill(theme::BAR)
+            .inner_margin(egui::Margin::symmetric(12, 6));
+        if self.home || self.engine.is_none() {
+            crate::panels::home(self, ctx);
+        } else if self.mode == Mode::Normal {
+            egui::TopBottomPanel::bottom("controls")
+                .frame(bar)
+                .show_separator_line(false)
+                .show(ctx, |ui| self.controls(ui));
+            if self.list_open {
+                crate::panels::playlist(self, ctx);
+            }
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ctx, |ui| self.picture(ui));
+        } else {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ctx, |ui| self.picture(ui));
+            let idle = self.active_at.elapsed();
+            let busy = ctx.is_using_pointer()
+                || ctx.memory(|m| m.any_popup_open())
+                || self.dialog.is_some();
+            if idle < HIDE_AFTER || busy {
+                let screen = ctx.screen_rect();
+                egui::Area::new("overlay".into())
+                    .fixed_pos(Pos2::new(screen.left(), screen.bottom() - 88.0))
+                    .show(ctx, |ui| {
+                        bar.fill(theme::BAR.gamma_multiply(0.94)).show(ui, |ui| {
+                            ui.set_width(screen.width() - 24.0);
+                            self.controls(ui);
+                        });
+                    });
+                ctx.request_repaint_after(
+                    HIDE_AFTER
+                        .saturating_sub(idle)
+                        .max(Duration::from_millis(50)),
+                );
+            } else {
+                ctx.set_cursor_icon(egui::CursorIcon::None);
+            }
+        }
+        crate::panels::dialogs(self, ctx);
+        self.menu_open = ctx.memory(|m| m.any_popup_open());
+        if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
+            let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, "drop".into()));
+            let r = ctx.screen_rect();
+            p.rect_filled(r, 0.0, Color32::from_black_alpha(170));
+            p.rect_stroke(
+                r.shrink(16.0),
+                10.0,
+                Stroke::new(2.0_f32, theme::ACCENT),
+                egui::StrokeKind::Inside,
+            );
+            p.text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                "Drop videos or a folder to play",
+                theme::strong(20.0),
+                theme::TEXT,
+            );
+        }
+        let settled = self.engine.as_ref().is_none_or(Engine::is_settled);
+        #[cfg(feature = "uitest")]
+        self.report(ctx, settled);
+        self.stats.update(
+            playing,
+            began,
+            self.frame.as_ref().map_or(0, |f| f.time),
+            settled,
+        );
+        if playing || !settled {
+            ctx.request_repaint();
+        } else if self.cfg != self.saved && !ctx.is_using_pointer() {
+            let _ = self.cfg.save(&self.cfg_path);
+            self.saved = self.cfg.clone();
+        }
+    }
+
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.stats
+            .write(self.engine.as_ref().map_or(0, Engine::dropped));
+        let _ = self.cfg.save(&self.cfg_path);
+    }
+}
+
+#[cfg(feature = "uitest")]
+impl App {
+    fn report(&mut self, ctx: &egui::Context, settled: bool) {
+        let Some(mut s) = self.script.take() else {
+            return;
+        };
+        s.save_shot(ctx);
+        if settled {
+            if let Some(label) = s.state.take() {
+                let e = self.engine.as_ref();
+                // test clips carry their picture number as blocks at the top
+                let number = self.frame.as_ref().map(|f| {
+                    let w = f.format.width as usize;
+                    let row = f.format.height as usize / 12 * w;
+                    (0..16)
+                        .filter(|i| f.luma()[row + (2 * i + 1) * w / 32] > 128)
+                        .map(|i| 1u32 << i)
+                        .sum::<u32>()
+                });
+                s.write(&format!(
+                    "{label}: file={} index={:?} playing={} pos={:.3} picture={number:?} zoom={:.2} centre={:.3},{:.3} speed={:.2} volume={:.2} muted={} mode={} list={} cues={} failed={:?} window={:?}",
+                    self.list.current().map(|p| file_name(p)).unwrap_or_default(),
+                    self.list.current_index(),
+                    e.is_some_and(Engine::is_playing),
+                    e.map_or(0.0, Engine::position),
+                    self.view.zoom,
+                    self.view.cx,
+                    self.view.cy,
+                    self.speed,
+                    self.cfg.volume,
+                    self.cfg.muted,
+                    match self.mode {
+                        Mode::Normal => "normal",
+                        Mode::Full => "full",
+                        Mode::Mini => "mini",
+                    },
+                    self.list_open,
+                    self.cues.len(),
+                    self.failed,
+                    ctx.screen_rect().size(),
+                ));
+            }
+        }
+        self.script = Some(s);
+    }
+}
+
+pub fn speed_text(v: f64) -> String {
+    format!("{v:.2}x")
+}
+
+pub fn is_subtitle(p: &Path) -> bool {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("srt") || e.eq_ignore_ascii_case("vtt"))
+}
+
+fn seed() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(1, |d| d.as_nanos() as u64)
+}
+
+fn hwnd(cc: &eframe::CreationContext<'_>) -> Option<isize> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match cc.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+        _ => None,
+    }
+}

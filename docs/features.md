@@ -1,0 +1,61 @@
+# Features and their status
+
+Compared with the video part of the reference player, whose functions were taken only from its visible behaviour and public guides. PlayCraft has its own code, icons, layout and texts.
+
+**Yes**: built and checked in the running player. **Built**: there, but not checked by hand. **No**: missing.
+
+## Asked for on top
+
+| Function | Status |
+| --- | --- |
+| Paused: one wheel notch is one picture, both ways | Yes |
+| Ctrl + wheel zooms at the mouse, drag moves, double-click resets | Yes |
+| Play a folder, sorted by name (1, 2, 10), next one opened in advance, unplayable files skipped | Yes |
+| Switch between videos in a list | Yes |
+| Speed slider always in view, 0.1x to 4x | Yes |
+
+## Playback
+
+| Function | Status |
+| --- | --- |
+| Play, pause, stop at the end, timeline with live preview while dragging | Yes |
+| Previous, next | Yes |
+| Back 10 s, forward 30 s | Built |
+| Shuffle; repeat off, all, one | Built |
+| Volume, mute | Yes |
+| Speed with unchanged pitch | Yes (timing; the sound was not judged by ear) |
+| Equalizer: 10 bands, presets, on/off | Built (sound not judged by ear) |
+| Several sound tracks | Built |
+| Subtitles from .srt and .vtt, found next to the video or chosen, text size | Yes (.srt next to the video), otherwise built |
+| Subtitles inside the video file | No |
+| Media keys and the media display of Windows | Built |
+| Display stays on while playing | Built |
+
+## Window
+
+| Function | Status |
+| --- | --- |
+| Full screen, controls hide by themselves | Yes |
+| Mini player, always on top | Yes |
+| Fill the window without black bars | Built |
+| Rotate; videos of phones are turned upright by themselves | Yes for phone videos, button built |
+| Properties of the file | Yes |
+| Updates: check at start and on request, download, checksum, start of the installer | Check, download and checksum tested against a public release of another program; the whole way not yet, as PlayCraft has no public release |
+| Start page with recent videos and folders | Yes |
+| Light theme, accent colour | No |
+
+## Files and lists
+
+| Function | Status |
+| --- | --- |
+| Open files and folders, drag and drop | Yes from Explorer or a command, dialogs and dropping built |
+| Playlist: add, reorder, remove | Built |
+| Save a playlist | No |
+| Open a web address | No |
+| Library that watches folders | No (use *Play a folder* and the recent folders) |
+| Cast to a device | No |
+| Protected (DRM) videos | No |
+| Interlaced video is smoothed | No |
+| Music library | No, only after the video part |
+
+A second start opens a second window.

@@ -1,0 +1,14 @@
+# Replacement for windows-link 0.2.1 (MIT OR Apache-2.0, microsoft/windows-rs).
+# Reason: windows-link links via raw-dylib, which on the GNU toolchain needs dlltool plus
+# an assembler. Both are missing on the build machine. This replacement
+# links against the prebuilt import library from windows_x86_64_gnu instead.
+[package]
+name = "windows-link"
+version = "0.2.1"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "PlayCraft replacement for windows-link without raw-dylib"
+publish = false
+
+[target.x86_64-pc-windows-gnu.dependencies]
+windows_x86_64_gnu = "=0.52.6"

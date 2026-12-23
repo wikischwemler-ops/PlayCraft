@@ -1,0 +1,5 @@
+/target
+/.local/
+/packaging/howto/
+__pycache__/
+.env
