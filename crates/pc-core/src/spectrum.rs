@@ -41,6 +41,82 @@ fn fft(re: &mut [f32], im: &mut [f32]) {
     }
 }
 
+/// 0 to 1 for the power of a band around step `at` of the transform.
+fn shown(power: f32, at: f32) -> f32 {
+    // music gets quieter towards high notes: lift them by 3 dB per octave
+    let tilt = 3.0 * (at / (1000.0 * SIZE as f32 / RATE)).log2();
+    let db = 10.0 * power.max(1e-12).log10() + tilt;
+    (1.0 - db / FLOOR).clamp(0.0, 1.0)
+}
+
+fn hann(i: usize) -> f32 {
+    // so a note does not smear over all bars
+    0.5 - 0.5 * (TAU * i as f32 / SIZE as f32).cos()
+}
+
+/// Where a range of pitches comes from.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Source {
+    /// 0 to 1, like the bars.
+    pub level: f32,
+    /// -1 only in the left channel, 1 only in the right one.
+    pub side: f32,
+    /// 1 the same in both channels, -1 the opposite. Together with `side` this is
+    /// the direction a surround decoder finds: opposite sound comes from behind. Both
+    /// near 0 means sound without a direction, like the echo of a hall.
+    pub front: f32,
+}
+
+/// `bands` places for equal musical steps between `low` and `high` Hz, from pairs of
+/// left and right samples.
+pub fn sources(samples: &[[f32; 2]], bands: usize, low: f32, high: f32) -> Vec<Source> {
+    let (mut re, mut im) = (vec![0.0; SIZE], vec![0.0; SIZE]);
+    let s = &samples[samples.len().saturating_sub(SIZE)..];
+    let from = SIZE - s.len();
+    for (i, [l, r]) in s.iter().enumerate() {
+        let w = hann(from + i);
+        (re[from + i], im[from + i]) = (l * w, r * w);
+    }
+    fft(&mut re, &mut im);
+    let scale = (2.0 / SIZE as f32).powi(2);
+    // left, right and what both have in common, told apart by symmetry
+    let part = |k: usize| {
+        let m = SIZE - k;
+        let (lr, li) = (re[k] + re[m], im[k] - im[m]);
+        let (rr, ri) = (im[k] + im[m], re[m] - re[k]);
+        [
+            (lr * lr + li * li) * scale,
+            (rr * rr + ri * ri) * scale,
+            (lr * rr + li * ri) * scale,
+        ]
+    };
+    let edge = |k: usize| low * (high / low).powf(k as f32 / bands as f32) * SIZE as f32 / RATE;
+    (0..bands)
+        .map(|b| {
+            let (a, z) = (edge(b), edge(b + 1));
+            let first = (a.round().max(1.0) as usize).min(SIZE / 2 - 1);
+            let last = (z.round() as usize).clamp(first + 1, SIZE / 2);
+            let (mut most, mut sum) = (0.0f32, [0.0f32; 3]);
+            for k in first..last {
+                let p = part(k);
+                most = most.max((p[0] + p[1]) / 2.0);
+                for (s, v) in sum.iter_mut().zip(p) {
+                    *s += v;
+                }
+            }
+            let all = sum[0] + sum[1];
+            if all < 1e-12 {
+                return Source::default();
+            }
+            Source {
+                level: shown(most, (a + z) / 2.0),
+                side: (sum[1] - sum[0]) / all,
+                front: 2.0 * sum[2] / all,
+            }
+        })
+        .collect()
+}
+
 /// `bars` levels from 0 to 1 for equal musical steps between `low` and `high` Hz.
 /// `samples` is one channel; shorter input counts as silence before it.
 pub fn levels(samples: &[f32], bars: usize, low: f32, high: f32) -> Vec<f32> {
@@ -48,9 +124,7 @@ pub fn levels(samples: &[f32], bars: usize, low: f32, high: f32) -> Vec<f32> {
     let s = &samples[samples.len().saturating_sub(SIZE)..];
     let from = SIZE - s.len();
     for (i, v) in s.iter().enumerate() {
-        // Hann window, so a note does not smear over all bars
-        let w = 0.5 - 0.5 * (TAU * (from + i) as f32 / SIZE as f32).cos();
-        re[from + i] = v * w;
+        re[from + i] = v * hann(from + i);
     }
     let mut im = vec![0.0; SIZE];
     fft(&mut re, &mut im);
@@ -73,10 +147,7 @@ pub fn levels(samples: &[f32], bars: usize, low: f32, high: f32) -> Vec<f32> {
                 let f = 0.5 - 0.5 * (x.fract() * PI).cos();
                 power[x as usize] * (1.0 - f) + power[x as usize + 1] * f
             };
-            // music gets quieter towards high notes: lift them by 3 dB per octave
-            let tilt = 3.0 * ((a + z) / 2.0 / bin(1000.0)).log2();
-            let db = 10.0 * p.max(1e-12).log10() + tilt;
-            (1.0 - db / FLOOR).clamp(0.0, 1.0)
+            shown(p, (a + z) / 2.0)
         })
         .collect()
 }
@@ -220,6 +291,39 @@ mod tests {
         // 36 dB less is half of the height
         let v = levels(&tone(1000.0, 0.0158), 10, low, high);
         assert!((v[5] - 0.5).abs() < 0.03, "{v:?}");
+    }
+
+    #[test]
+    fn sound_is_found_where_it_comes_from() {
+        let (low, high) = (22.1, 22.1 * 1024.0);
+        // gain left and right, then the angle in degrees: 0 in front, 90 right
+        for (l, r, angle) in [
+            (1.0f32, 1.0f32, 0.0f32),
+            (1.0, 0.0, -90.0),
+            (0.0, 1.0, 90.0),
+            (0.924, 0.383, -45.0),
+            (1.0, -1.0, 180.0),
+        ] {
+            let s: Vec<[f32; 2]> = tone(1000.0, 0.5).iter().map(|v| [v * l, v * r]).collect();
+            let v = sources(&s, 10, low, high)[5];
+            let found = v.side.atan2(v.front).to_degrees();
+            let off = (found - angle + 540.0).rem_euclid(360.0) - 180.0;
+            assert!(off.abs() < 1.0 && v.level > 0.85, "{l} {r}: {found} {v:?}");
+        }
+        // two different tones of one band: heard on both sides, no common direction
+        let s: Vec<[f32; 2]> = tone(900.0, 0.5)
+            .into_iter()
+            .zip(tone(1150.0, 0.5))
+            .map(|(a, b)| [a, b])
+            .collect();
+        let v = sources(&s, 10, low, high)[5];
+        assert!(v.side.abs() < 0.05 && v.front.abs() < 0.05, "{v:?}");
+        // the levels are those of the bars
+        let one = tone(300.0, 0.1);
+        let both: Vec<[f32; 2]> = one.iter().map(|v| [*v, *v]).collect();
+        let (a, b) = (sources(&both, 10, low, high), levels(&one, 10, low, high));
+        assert!((a[3].level - b[3]).abs() < 0.01, "{a:?} {b:?}");
+        assert_eq!(sources(&[], 10, low, high), [Source::default(); 10]);
     }
 
     #[test]

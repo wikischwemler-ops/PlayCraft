@@ -271,8 +271,8 @@ fn play(o: &Output, r: &AudioReader, track: u32, shared: &Shared) -> Result<bool
                 let mut scope = shared.scope();
                 for frame in out.as_chunks_mut::<CHANNELS>().0 {
                     volume += step;
-                    let sum: f32 = queue.iter().take(CHANNELS).sum();
-                    scope.push(sum / CHANNELS as f32);
+                    let now = |i| queue.get(i).copied().unwrap_or(0.0);
+                    scope.push([now(0), now(1)]);
                     for v in frame {
                         *v = (queue.pop_front().unwrap_or(0.0) * volume).clamp(-1.0, 1.0);
                     }

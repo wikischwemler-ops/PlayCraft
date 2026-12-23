@@ -1,9 +1,9 @@
 //! Start page, playlist, menus and dialogs.
 
 use crate::app::{App, Dialog};
-use crate::music::{animate, paint_bars};
 use crate::theme::{self, Icon};
 use crate::updater::{State as Update, VERSION};
+use crate::visual::{animate, paint_bars};
 use eframe::egui::{self, popup, Align2, FontId, Pos2, Rect, Response, RichText, Sense, Ui, Vec2};
 use pc_core::playlist::{file_name, is_audio, Kind};
 use pc_core::sound::{BANDS, MAX_GAIN, PRESETS};
@@ -95,6 +95,12 @@ pub fn more_menu(app: &mut App, ui: &Ui, button: &Response) {
         if !song && entry(ui, "Rotate 90 degrees", "R", app.turns != 0) {
             app.turns = (app.turns + 1) % 4;
             app.view = View::default();
+        }
+        if song {
+            let next = format!("Next look (now {})", app.cfg.look.name());
+            if entry(ui, &next, "V", false) {
+                app.next_look();
+            }
         }
         if entry(ui, "Equalizer...", "Ctrl+E", app.cfg.equalizer_on) {
             app.dialog = Some(Dialog::Equalizer);
@@ -858,6 +864,10 @@ fn shortcuts(ui: &mut Ui) {
         (
             "F / Ctrl+M / Ctrl+L",
             "full screen / mini player / playlist",
+        ),
+        (
+            "V, click below the cover",
+            "music: next look of the moving picture, right click to choose",
         ),
         ("A", "analysis: measured values and graphs"),
         (

@@ -702,6 +702,7 @@ impl App {
                     self.set_mode(ctx, to);
                 }
                 (false, _, Key::A) if playing_view => self.toggle_analysis(ctx),
+                (false, _, Key::V) if playing_view && self.is_song => self.next_look(),
                 (_, _, Key::Num0) => self.view = View::default(),
                 (false, _, Key::Minus) => self.nudge_speed(-1),
                 (false, _, Key::Plus | Key::Equals) => self.nudge_speed(1),
@@ -781,7 +782,7 @@ impl App {
     }
 
     /// Pulling with the wheel button held moves the video finely.
-    fn fine_drag(&mut self, resp: &egui::Response) {
+    pub fn fine_drag(&mut self, resp: &egui::Response) {
         let middle = egui::PointerButton::Middle;
         if resp.drag_started_by(middle) {
             self.fine = 0.0;

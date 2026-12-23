@@ -7,6 +7,49 @@ use std::path::{Path, PathBuf};
 
 pub const MAX_RECENT: usize = 12;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Look {
+    #[default]
+    Lines,
+    Mountains,
+    Terrain,
+    Dots,
+    Head,
+    Circle,
+    Stage,
+    Bars,
+}
+
+impl Look {
+    pub const ALL: [Look; 8] = [
+        Look::Lines,
+        Look::Mountains,
+        Look::Terrain,
+        Look::Dots,
+        Look::Head,
+        Look::Circle,
+        Look::Stage,
+        Look::Bars,
+    ];
+
+    pub fn next(self) -> Look {
+        Look::ALL[(self as usize + 1) % Look::ALL.len()]
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Look::Lines => "Light lines",
+            Look::Mountains => "Mountains",
+            Look::Terrain => "3D mountains",
+            Look::Dots => "LED dots",
+            Look::Head => "Net around the head",
+            Look::Circle => "Circle of directions",
+            Look::Stage => "Sound stage",
+            Look::Bars => "Bars",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -21,6 +64,8 @@ pub struct Config {
     /// Wheel away from you goes forward.
     pub wheel_reversed: bool,
     pub check_updates: bool,
+    /// The moving picture under a song.
+    pub look: Look,
     /// Of the spectrogram.
     pub colours: Colours,
     pub recent_files: Vec<PathBuf>,
@@ -46,6 +91,7 @@ impl Default for Config {
             hardware: true,
             wheel_reversed: false,
             check_updates: true,
+            look: Look::default(),
             colours: Colours::default(),
             recent_files: Vec::new(),
             music_folders: Vec::new(),
@@ -137,6 +183,16 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_look_has_its_turn() {
+        let mut look = Look::default();
+        for want in Look::ALL {
+            assert_eq!(look, want);
+            look = look.next();
+        }
+        assert_eq!(look, Look::default());
+    }
 
     #[test]
     fn round_trip_and_damage() {

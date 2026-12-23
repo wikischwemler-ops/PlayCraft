@@ -3,21 +3,18 @@
 
 use crate::app::{App, Mode};
 use crate::theme::{self, Icon};
+use crate::visual::{Visual, PITCH};
 use eframe::egui::{
     self, epaint, Align2, Color32, FontId, Pos2, Rect, Sense, TextureHandle, Ui, Vec2,
 };
+use pc_core::config::Look;
 use pc_core::playlist::file_name;
-use pc_core::spectrum;
-use pc_media::engine::Engine;
 use pc_media::tags::{self, Cover, Tags};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use windows::Storage::Streams::RandomAccessStreamReference;
 
-/// Lowest and highest pitch of the spectrum in Hz. Ten octaves, so the bands of the
-/// equalizer lie exactly in the middle of each.
-pub const PITCH: (f32, f32) = (22.1, 22.1 * 1024.0);
 const COVER: u32 = 640;
 
 enum Found {
@@ -45,7 +42,7 @@ pub struct Music {
     ask_tags: Sender<PathBuf>,
     ask_cover: Sender<PathBuf>,
     found: Receiver<Found>,
-    bars: Vec<f32>,
+    visual: Visual,
     pub small_bars: Vec<f32>,
 }
 
@@ -83,7 +80,7 @@ impl Music {
                 Found::Cover(p, c)
             }),
             found,
-            bars: Vec::new(),
+            visual: Visual::default(),
             small_bars: Vec::new(),
         }
     }
@@ -163,7 +160,7 @@ impl Music {
         format!(
             "cover={} bars={:.2}/{:.2}",
             self.picture.as_ref().is_some_and(|p| p.texture.is_some()),
-            self.bars.iter().fold(0.0f32, |a, b| a.max(*b)),
+            self.visual.loudest(),
             self.small_bars.iter().fold(0.0f32, |a, b| a.max(*b)),
         )
     }
@@ -214,37 +211,18 @@ fn average(rgba: &[u8]) -> Color32 {
     Color32::from_rgb((sum[0] / n) as u8, (sum[1] / n) as u8, (sum[2] / n) as u8)
 }
 
-/// Bars rise at once and sink slowly. True while they still move.
-pub fn animate(bars: &mut Vec<f32>, engine: Option<&Engine>, n: usize, dt: f32) -> bool {
-    let new = match engine.map(|e| e.heard(spectrum::SIZE)) {
-        Some(s) if !s.is_empty() => spectrum::levels(&s, n, PITCH.0, PITCH.1),
-        _ => vec![0.0; n],
-    };
-    bars.resize(n, 0.0);
-    for (b, v) in bars.iter_mut().zip(new) {
-        *b = v.max(*b - 1.4 * dt.min(0.1));
-    }
-    bars.iter().any(|b| *b > 0.0)
-}
-
-pub fn paint_bars(p: &egui::Painter, r: Rect, bars: &[f32], gap: f32) {
-    let w = r.width() / bars.len().max(1) as f32;
-    for (i, v) in bars.iter().enumerate() {
-        let x = r.left() + (i as f32 + gap / 2.0) * w;
-        let h = (r.height() * v).max(2.0);
-        let b = Rect::from_min_max(
-            Pos2::new(x, r.bottom() - h),
-            Pos2::new(x + w * (1.0 - gap), r.bottom()),
-        );
-        p.rect_filled(
-            b,
-            2.0,
-            theme::LINE.lerp_to_gamma(theme::ACCENT, (0.25 + v).min(1.0)),
-        );
-    }
-}
-
 impl App {
+    /// The next of the moving pictures under a song.
+    pub fn next_look(&mut self) {
+        self.cfg.look = self.cfg.look.next();
+        let name = self.cfg.look.name();
+        if Visual::is_3d(self.cfg.look) {
+            self.note(format!("{name} (pull with the mouse to turn)"));
+        } else {
+            self.note(name);
+        }
+    }
+
     /// The place of the picture while a song plays.
     pub fn song(&mut self, ui: &mut Ui) {
         let area = ui.max_rect();
@@ -262,11 +240,9 @@ impl App {
 
         // background: the colour of the cover, fading out downwards
         let p = ui.painter().with_clip_rect(area);
+        let upper = theme::BG.lerp_to_gamma(tone, 0.45);
         let mut m = epaint::Mesh::default();
-        for (y, c) in [
-            (area.top(), theme::BG.lerp_to_gamma(tone, 0.45)),
-            (area.bottom(), theme::BG),
-        ] {
+        for (y, c) in [(area.top(), upper), (area.bottom(), theme::BG)] {
             m.colored_vertex(Pos2::new(area.left(), y), c);
             m.colored_vertex(Pos2::new(area.right(), y), c);
         }
@@ -282,26 +258,66 @@ impl App {
             top.max.y -= 84.0;
         }
         if !mini && self.failed.is_none() && area.height() > 260.0 {
-            let h = (area.height() * 0.28).clamp(60.0, 220.0);
+            let h = if Visual::is_tall(self.cfg.look) {
+                (area.height() * 0.46).clamp(60.0, 400.0)
+            } else {
+                (area.height() * 0.28).clamp(60.0, 220.0)
+            };
             let mut r = top;
             r.min.y = r.max.y - h;
             top.max.y = r.min.y - 20.0;
             r.max.y -= 18.0;
-            let n = if r.width() > 700.0 { 80 } else { 40 };
-            animate(
-                &mut self.music.bars,
+            // a click on the moving picture shows the next one
+            let next = ui
+                .interact(r, ui.id().with("look"), Sense::click_and_drag())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            next.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Next look of the music")
+            });
+            if next.clicked() {
+                self.next_look();
+            }
+            next.context_menu(|ui| {
+                for look in Look::ALL {
+                    if ui
+                        .selectable_label(look == self.cfg.look, look.name())
+                        .clicked()
+                    {
+                        self.cfg.look = look;
+                        ui.close_menu();
+                    }
+                }
+            });
+            if next.dragged_by(egui::PointerButton::Primary) && Visual::is_3d(self.cfg.look) {
+                self.music.visual.pull(next.drag_delta());
+            }
+            self.fine_drag(&next);
+            let look = self.cfg.look;
+            let ground = |y: f32| {
+                upper.lerp_to_gamma(
+                    theme::BG,
+                    ((y - area.top()) / area.height()).clamp(0.0, 1.0),
+                )
+            };
+            let dt = ctx.input(|i| i.stable_dt);
+            if self.music.visual.show(
+                &p,
+                r,
+                (look, self.cfg.colours),
                 self.engine.as_ref(),
-                n,
-                ctx.input(|i| i.stable_dt),
-            );
-            paint_bars(&p, r, &self.music.bars, 0.3);
-            for (hz, name) in [
-                (50.0f32, "50"),
+                dt,
+                ground,
+            ) {
+                ctx.request_repaint();
+            }
+            let scale: &[(f32, &str)] = &[
+                (50.0, "50"),
                 (200.0, "200"),
                 (1e3, "1k"),
                 (5e3, "5k"),
                 (15e3, "15k"),
-            ] {
+            ];
+            for &(hz, name) in scale.iter().filter(|_| Visual::has_scale(look)) {
                 let x = (hz / PITCH.0).ln() / (PITCH.1 / PITCH.0).ln();
                 p.text(
                     Pos2::new(egui::lerp(r.x_range(), x), r.bottom() + 4.0),
@@ -312,7 +328,7 @@ impl App {
                 );
             }
         } else {
-            self.music.bars.clear();
+            self.music.visual.clear();
         }
 
         // cover and text side by side, or below each other if there is no room
