@@ -43,6 +43,8 @@ fn main() -> eframe::Result<()> {
         centered: true,
         ..Default::default()
     };
+    #[cfg(feature = "uitest")]
+    let options = uitest::place(options);
     let result = eframe::run_native(
         "PlayCraft",
         options,

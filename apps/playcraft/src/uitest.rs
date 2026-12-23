@@ -1,8 +1,9 @@
 //! Drives the real player from a script, only in builds with the feature `uitest`.
 //! `PLAYCRAFT_SCRIPT=<file>` names the script; states go to `<file>.log`.
 //!
-//! Commands, one per line: `wait <ms>`, `move x y`, `click x y`, `double x y`,
-//! `drag x1 y1 x2 y2`, `wheel <notches>`, `zoom <notches>` (wheel with Ctrl),
+//! Commands, one per line: `wait <ms>`, `move x y`, `click x y`, `rclick x y`, `double x y`,
+//! `drag x1 y1 x2 y2`,
+//! `mdrag` (the same with the wheel button), `wheel <notches>`, `zoom <notches>` (wheel with Ctrl),
 //! `key <name> [ctrl] [shift]`, `size w h`, `state <label>`, `shot <file.png>`, `quit`.
 
 use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2, Vec2, ViewportCommand};
@@ -10,6 +11,20 @@ use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
+
+/// `PLAYCRAFT_POS=x,y` opens the window there, to test on another screen. The
+/// place of the window is not kept, so tests leave the user's own alone.
+pub fn place(mut o: eframe::NativeOptions) -> eframe::NativeOptions {
+    o.persist_window = false;
+    let at = std::env::var("PLAYCRAFT_POS").ok();
+    if let Some((x, y)) = at.as_deref().and_then(|v| v.split_once(',')) {
+        if let (Ok(x), Ok(y)) = (x.parse::<f32>(), y.parse::<f32>()) {
+            o.centered = false;
+            o.viewport = o.viewport.with_position([x, y]);
+        }
+    }
+    o
+}
 
 pub struct Script {
     lines: VecDeque<String>,
@@ -46,10 +61,10 @@ impl Script {
         let _ = std::fs::write(&self.log_path, &self.log);
     }
 
-    fn button(&self, pressed: bool) -> Event {
+    fn button(&self, pressed: bool, button: PointerButton) -> Event {
         Event::PointerButton {
             pos: self.mouse,
-            button: PointerButton::Primary,
+            button,
             pressed,
             modifiers: Modifiers::NONE,
         }
@@ -92,24 +107,34 @@ impl Script {
                 self.mouse = Pos2::new(n(1), n(2));
                 self.queued.push_back(vec![Event::PointerMoved(self.mouse)]);
             }
-            c @ ("click" | "double") => {
+            c @ ("click" | "rclick" | "double") => {
+                let button = if c == "rclick" {
+                    PointerButton::Secondary
+                } else {
+                    PointerButton::Primary
+                };
                 self.mouse = Pos2::new(n(1), n(2));
                 self.queued.push_back(vec![Event::PointerMoved(self.mouse)]);
                 for _ in 0..if c == "double" { 2 } else { 1 } {
-                    self.queued.push_back(vec![self.button(true)]);
-                    self.queued.push_back(vec![self.button(false)]);
+                    self.queued.push_back(vec![self.button(true, button)]);
+                    self.queued.push_back(vec![self.button(false, button)]);
                 }
             }
-            "drag" => {
+            c @ ("drag" | "mdrag") => {
+                let button = if c == "drag" {
+                    PointerButton::Primary
+                } else {
+                    PointerButton::Middle
+                };
                 let (a, b) = (Pos2::new(n(1), n(2)), Pos2::new(n(3), n(4)));
                 self.mouse = a;
                 self.queued.push_back(vec![Event::PointerMoved(a)]);
-                self.queued.push_back(vec![self.button(true)]);
+                self.queued.push_back(vec![self.button(true, button)]);
                 for i in 1..=20 {
                     self.mouse = a.lerp(b, i as f32 / 20.0);
                     self.queued.push_back(vec![Event::PointerMoved(self.mouse)]);
                 }
-                self.queued.push_back(vec![self.button(false)]);
+                self.queued.push_back(vec![self.button(false, button)]);
             }
             c @ ("wheel" | "zoom") => {
                 let modifiers = if c == "zoom" {

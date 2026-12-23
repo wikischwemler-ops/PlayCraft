@@ -13,9 +13,9 @@ A fast video player for Windows 11, written in Rust.
 
 ## What it does
 
-- **Picture by picture.** While paused, every notch of the mouse wheel is exactly one picture, forward or back.
+- **Picture by picture.** While paused, every notch of the mouse wheel is exactly one picture, forward or back. Over the timeline this works while playing too, and pulling with the wheel button held moves the video just as finely.
 - **Zoom.** Ctrl + wheel zooms in where the mouse is. Drag to move the picture, double-click to reset.
-- **Folders.** Play all videos of a folder in order (1, 2, 10), switch with a click, reorder and remove entries.
+- **Folders.** Play all videos of a folder in order (1, 2, 10), switch with a click, reorder and remove entries. Folders you played stay in the list, also after a restart, until you remove them.
 - **Speed slider** from 0.1x to 4x; voices keep their pitch.
 - Subtitles (.srt, .vtt), sound tracks, equalizer, shuffle, repeat, full screen, mini player, rotate, media keys.
 - Looks for new versions on GitHub and installs them after a click.
@@ -27,6 +27,8 @@ The full list, with everything that is still missing: [docs/features.md](docs/fe
 | Input | Effect |
 | --- | --- |
 | Wheel while paused, or `,` and `.` | one picture back or forward |
+| Wheel over the timeline | one picture back or forward, also while playing (the video stops) |
+| Hold the wheel button and pull sideways | move the video finely, one picture every 8 points |
 | Wheel while playing, or Up / Down | volume |
 | Ctrl + wheel | zoom at the mouse |
 | Double-click | reset the zoom, otherwise full screen |

@@ -8,7 +8,7 @@ use crate::video::Renderer;
 use eframe::egui::{
     self, Align2, Color32, FontId, Key, Pos2, Rect, Sense, Stroke, Ui, Vec2, ViewportCommand,
 };
-use pc_core::config::{remember, Config};
+use pc_core::config::{keep_folder, remember, Config};
 use pc_core::playlist::{self, file_name, Playlist, Repeat};
 use pc_core::subtitles::{self, Cue};
 use pc_core::time::{clock, clock_ms};
@@ -28,12 +28,14 @@ pub const MIN_SIZE: Vec2 = Vec2::new(480.0, 320.0);
 const MIN_MINI: Vec2 = Vec2::new(320.0, 180.0);
 /// Widest the row of buttons gets; the timeline above uses the whole window.
 const CONTROLS_WIDTH: f32 = 1000.0;
+/// Way of the mouse for one picture when pulling with the wheel button.
+const FINE_DRAG: f32 = 8.0;
 const HIDE_AFTER: Duration = Duration::from_millis(2500);
 
 pub enum Picked {
     Files(Vec<PathBuf>),
     Add(Vec<PathBuf>),
-    Folder(PathBuf),
+    Folders(Vec<PathBuf>),
     Subtitle(PathBuf),
 }
 
@@ -88,8 +90,8 @@ pub struct App {
     media: Option<MediaControls>,
     media_state: (Option<PathBuf>, bool),
     awake: bool,
-    /// Parts of a wheel notch from fine touchpads and wheels.
-    wheel: f32,
+    /// Part of a picture left over from fine wheels, touchpads and pulling.
+    fine: f32,
     scrub_playing: Option<bool>,
     /// A single click plays or pauses only if no second click follows.
     click_at: Option<Instant>,
@@ -144,7 +146,7 @@ impl App {
             media,
             media_state: (None, false),
             awake: false,
-            wheel: 0.0,
+            fine: 0.0,
             scrub_playing: None,
             click_at: None,
             menu_open: false,
@@ -165,6 +167,12 @@ impl App {
 
     pub fn note(&mut self, text: impl Into<String>) {
         self.note = Some((text.into(), Instant::now()));
+    }
+
+    fn save(&mut self) {
+        self.cfg.merge_folders(&self.saved, &self.cfg_path);
+        let _ = self.cfg.save(&self.cfg_path);
+        self.saved = self.cfg.clone();
     }
 
     fn gains(&self) -> [f32; 10] {
@@ -211,16 +219,19 @@ impl App {
             self.auto_next = false;
             return self.open_current(ctx, true);
         }
-        let mut files = Vec::new();
-        for p in paths {
-            if p.is_dir() {
-                files.extend(playlist::videos_in(&p).unwrap_or_default());
-            } else if playlist::is_video(&p) {
-                files.push(p);
+        // single files by name, whole folders after them, each in its own order
+        let (dirs, mut files): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| p.is_dir());
+        files.retain(|p| playlist::is_video(p));
+        files.sort_by(|a, b| playlist::natural_cmp(&file_name(a), &file_name(b)));
+        for d in dirs.iter().rev() {
+            if playlist::videos_in(d).is_ok_and(|v| !v.is_empty()) {
+                keep_folder(&mut self.cfg.recent_folders, d);
             }
         }
+        for d in &dirs {
+            files.extend(playlist::videos_in(d).unwrap_or_default());
+        }
         if !files.is_empty() {
-            files.sort_by(|a, b| playlist::natural_cmp(&file_name(a), &file_name(b)));
             self.chosen = false;
             self.list.set(files, 0);
             self.auto_next = true;
@@ -233,7 +244,7 @@ impl App {
         match playlist::videos_in(dir) {
             Ok(v) if !v.is_empty() => {
                 self.chosen = false;
-                remember(&mut self.cfg.recent_folders, dir);
+                keep_folder(&mut self.cfg.recent_folders, dir);
                 self.list.set(v, 0);
                 self.auto_next = true;
                 self.list_open = true;
@@ -242,6 +253,33 @@ impl App {
             Ok(_) => self.note("There are no videos in this folder"),
             Err(e) => self.note(format!("Cannot read the folder: {e}")),
         }
+    }
+
+    fn add_files(&mut self, ctx: &egui::Context, files: Vec<PathBuf>) {
+        let first = self.list.is_empty();
+        self.list.add(files);
+        self.auto_next = true;
+        self.upcoming = None;
+        if first {
+            self.open_current(ctx, true);
+        }
+    }
+
+    /// Puts the videos of a folder behind the current playlist.
+    pub fn add_folder(&mut self, ctx: &egui::Context, dir: &Path) {
+        match playlist::videos_in(dir) {
+            Ok(v) if !v.is_empty() => {
+                self.note(format!("{} videos added", v.len()));
+                self.add_files(ctx, v);
+            }
+            Ok(_) => self.note("There are no videos in this folder"),
+            Err(e) => self.note(format!("Cannot read the folder: {e}")),
+        }
+    }
+
+    /// Folder of the current video.
+    pub fn current_folder(&self) -> Option<&Path> {
+        self.list.current()?.parent()
     }
 
     pub fn open_current(&mut self, ctx: &egui::Context, play: bool) {
@@ -341,8 +379,8 @@ impl App {
     pub fn pick_folder(&self, ctx: &egui::Context) {
         self.dialog(ctx, |d| {
             d.set_title("Play a folder")
-                .pick_folder()
-                .map(Picked::Folder)
+                .pick_folders()
+                .map(Picked::Folders)
         });
     }
 
@@ -548,28 +586,10 @@ impl App {
     /// The wheel over the picture: zoom with Ctrl, single pictures while paused,
     /// volume while playing.
     fn wheel(&mut self, ctx: &egui::Context, area: Rect) {
-        let events: Vec<(egui::MouseWheelUnit, f32, bool)> = ctx.input(|i| {
-            i.events
-                .iter()
-                .filter_map(|e| match e {
-                    egui::Event::MouseWheel {
-                        unit,
-                        delta,
-                        modifiers,
-                    } => Some((*unit, delta.y, modifiers.ctrl || i.modifiers.ctrl)),
-                    _ => None,
-                })
-                .collect()
-        });
         let Some(mouse) = ctx.pointer_latest_pos() else {
             return;
         };
-        for (unit, dy, ctrl) in events {
-            let notches = match unit {
-                egui::MouseWheelUnit::Line => dy,
-                egui::MouseWheelUnit::Point => dy / 50.0,
-                egui::MouseWheelUnit::Page => dy * 3.0,
-            };
+        for (notches, ctrl) in wheel_notches(ctx) {
             if ctrl {
                 if let Some(pic) = self.picture_size() {
                     let at = mouse - area.min;
@@ -577,24 +597,52 @@ impl App {
                     self.view
                         .zoom_at(1.2f32.powf(notches), (at.x, at.y), win, pic);
                 }
-                continue;
-            }
-            if self.engine.as_ref().is_some_and(Engine::is_playing) {
-                self.wheel = 0.0;
+            } else if self.engine.as_ref().is_some_and(Engine::is_playing) {
+                self.fine = 0.0;
                 self.change_volume(notches * 0.05);
-                continue;
+            } else {
+                self.wheel_step(notches);
             }
-            if self.wheel.signum() != notches.signum() {
-                self.wheel = 0.0;
+        }
+    }
+
+    fn wheel_step(&mut self, notches: f32) {
+        // towards you goes forward, like scrolling down a page
+        let dir = if self.cfg.wheel_reversed { 1.0 } else { -1.0 };
+        self.fine_step(notches * dir);
+    }
+
+    /// Moves by pictures, a running video stops. Parts of a picture add up.
+    fn fine_step(&mut self, pictures: f32) {
+        if pictures == 0.0 {
+            return;
+        }
+        if let Some(e) = &self.engine {
+            e.pause();
+        }
+        if self.fine.signum() != pictures.signum() {
+            self.fine = 0.0;
+        }
+        self.fine += pictures;
+        let whole = self.fine.trunc();
+        self.fine -= whole;
+        if whole != 0.0 {
+            self.step(whole as i64);
+        }
+    }
+
+    /// Pulling with the wheel button held moves the video finely.
+    fn fine_drag(&mut self, resp: &egui::Response) {
+        let middle = egui::PointerButton::Middle;
+        if resp.drag_started_by(middle) {
+            self.fine = 0.0;
+            if let Some(e) = &self.engine {
+                e.pause();
             }
-            self.wheel += notches;
-            let whole = self.wheel.trunc();
-            self.wheel -= whole;
-            if whole != 0.0 {
-                // towards you goes forward, like scrolling down a page
-                let dir = if self.cfg.wheel_reversed { 1 } else { -1 };
-                self.step(whole as i64 * dir);
-            }
+        }
+        if resp.dragged_by(middle) {
+            self.fine_step(resp.drag_delta().x / FINE_DRAG);
+            resp.ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
         }
     }
 
@@ -611,15 +659,17 @@ impl App {
         if resp.contains_pointer() && self.dialog.is_none() {
             self.wheel(&ctx, area);
         }
+        self.fine_drag(&resp);
         let win = (area.width(), area.height());
         let zoomed = !self.view.is_reset();
         if let Some(pic) = self.picture_size() {
             self.view.clamp(win, pic);
-            if resp.dragged() && zoomed {
+            if resp.dragged_by(egui::PointerButton::Primary) && zoomed {
                 let d = resp.drag_delta();
                 self.view.pan(d.x, d.y, win, pic);
                 ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
-            } else if resp.drag_started() && self.mode == Mode::Mini {
+            } else if resp.drag_started_by(egui::PointerButton::Primary) && self.mode == Mode::Mini
+            {
                 ctx.send_viewport_cmd(ViewportCommand::StartDrag);
             }
         }
@@ -676,38 +726,27 @@ impl App {
         }
         if zoomed {
             let label = format!("{:.0} %", self.view.zoom * 100.0);
-            self.badge(
-                ui,
+            badge(
+                ui.painter(),
                 area.right_top() + Vec2::new(-14.0, 14.0),
                 Align2::RIGHT_TOP,
                 &label,
             );
         }
-        if let Some((t, at)) = &self.note {
-            let left = Duration::from_millis(1800).saturating_sub(at.elapsed());
-            if left.is_zero() {
-                self.note = None;
-            } else {
-                self.badge(
-                    ui,
-                    area.center_top() + Vec2::new(0.0, 14.0),
-                    Align2::CENTER_TOP,
-                    &t.clone(),
-                );
-                ctx.request_repaint_after(left);
-            }
-        }
     }
 
-    fn badge(&self, ui: &Ui, at: Pos2, align: Align2, text: &str) {
-        let g = ui
-            .painter()
-            .layout_no_wrap(text.into(), FontId::proportional(14.0), theme::TEXT);
-        let r = align.anchor_size(at, g.size() + Vec2::new(20.0, 10.0));
-        ui.painter()
-            .rect_filled(r, 6.0, Color32::from_black_alpha(190));
-        ui.painter()
-            .galley(r.min + Vec2::new(10.0, 5.0), g, theme::TEXT);
+    /// Short message at the top, on every page.
+    fn toast(&mut self, ctx: &egui::Context) {
+        let Some((t, at)) = &self.note else { return };
+        let left = Duration::from_millis(1800).saturating_sub(at.elapsed());
+        if left.is_zero() {
+            self.note = None;
+            return;
+        }
+        let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, "note".into()));
+        let at = ctx.screen_rect().center_top() + Vec2::new(0.0, 14.0);
+        badge(&p, at, Align2::CENTER_TOP, t);
+        ctx.request_repaint_after(left);
     }
 
     fn subtitles(&self, ui: &Ui, area: Rect, place: pc_core::view::Area) {
@@ -795,21 +834,29 @@ impl App {
             top.rect_filled(b, 4.0, theme::RAISED);
             top.galley(b.min + Vec2::new(6.0, 3.0), g, theme::TEXT);
         }
+        let left = egui::PointerButton::Primary;
         // while dragging the video stands still and follows the mouse
-        if resp.drag_started() {
+        if resp.drag_started_by(left) {
             self.scrub_playing = Some(playing);
             e.pause();
         }
-        if resp.dragged() || resp.clicked() {
+        if resp.dragged_by(left) || resp.clicked() {
             if let Some(p) = resp.interact_pointer_pos() {
-                if resp.clicked() || resp.drag_delta() != Vec2::ZERO || resp.drag_started() {
+                if resp.clicked() || resp.drag_delta() != Vec2::ZERO || resp.drag_started_by(left) {
                     e.seek(at(p));
                 }
             }
         }
-        if resp.drag_stopped() && self.scrub_playing.take() == Some(true) {
+        if resp.drag_stopped_by(left) && self.scrub_playing.take() == Some(true) {
             e.play();
         }
+        // finely: one picture per notch, also out of the running video
+        if resp.contains_pointer() && self.dialog.is_none() {
+            for (notches, _) in wheel_notches(ui.ctx()) {
+                self.wheel_step(notches);
+            }
+        }
+        self.fine_drag(&resp);
     }
 
     fn controls(&mut self, ui: &mut Ui) {
@@ -1044,17 +1091,12 @@ impl App {
         while let Ok(p) = self.rx.try_recv() {
             match p {
                 Picked::Files(v) => self.open_paths(ctx, v),
-                Picked::Folder(d) => self.open_folder(ctx, &d),
+                Picked::Folders(v) => match v.as_slice() {
+                    [one] => self.open_folder(ctx, one),
+                    _ => self.open_paths(ctx, v),
+                },
                 Picked::Subtitle(s) => self.load_subtitle(Some(s)),
-                Picked::Add(v) => {
-                    let first = self.list.is_empty();
-                    self.list.add(v);
-                    self.auto_next = true;
-                    self.upcoming = None;
-                    if first {
-                        self.open_current(ctx, true);
-                    }
-                }
+                Picked::Add(v) => self.add_files(ctx, v),
             }
         }
         let dropped: Vec<PathBuf> = ctx.input(|i| {
@@ -1217,6 +1259,7 @@ impl eframe::App for App {
             }
         }
         crate::panels::dialogs(self, ctx);
+        self.toast(ctx);
         self.menu_open = ctx.memory(|m| m.any_popup_open());
         if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
             let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, "drop".into()));
@@ -1247,16 +1290,21 @@ impl eframe::App for App {
         );
         if playing || !settled {
             ctx.request_repaint();
-        } else if self.cfg != self.saved && !ctx.is_using_pointer() {
-            let _ = self.cfg.save(&self.cfg_path);
-            self.saved = self.cfg.clone();
+        }
+        // folders at once, the rest when nothing moves
+        let folders = self.cfg.recent_folders != self.saved.recent_folders;
+        let calm = !playing && settled && !ctx.is_using_pointer();
+        if folders || (calm && self.cfg != self.saved) {
+            self.save();
         }
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.stats
             .write(self.engine.as_ref().map_or(0, Engine::dropped));
-        let _ = self.cfg.save(&self.cfg_path);
+        if self.cfg != self.saved {
+            self.save();
+        }
     }
 }
 
@@ -1305,6 +1353,37 @@ impl App {
         }
         self.script = Some(s);
     }
+}
+
+/// Turns of the wheel in this update, in notches, and whether Ctrl was held.
+fn wheel_notches(ctx: &egui::Context) -> Vec<(f32, bool)> {
+    ctx.input(|i| {
+        i.events
+            .iter()
+            .filter_map(|e| match e {
+                egui::Event::MouseWheel {
+                    unit,
+                    delta,
+                    modifiers,
+                } => {
+                    let notches = match unit {
+                        egui::MouseWheelUnit::Line => delta.y,
+                        egui::MouseWheelUnit::Point => delta.y / 50.0,
+                        egui::MouseWheelUnit::Page => delta.y * 3.0,
+                    };
+                    Some((notches, modifiers.ctrl || i.modifiers.ctrl))
+                }
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+fn badge(p: &egui::Painter, at: Pos2, align: Align2, text: &str) {
+    let g = p.layout_no_wrap(text.into(), FontId::proportional(14.0), theme::TEXT);
+    let r = align.anchor_size(at, g.size() + Vec2::new(20.0, 10.0));
+    p.rect_filled(r, 6.0, Color32::from_black_alpha(190));
+    p.galley(r.min + Vec2::new(10.0, 5.0), g, theme::TEXT);
 }
 
 pub fn speed_text(v: f64) -> String {

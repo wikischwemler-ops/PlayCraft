@@ -9,9 +9,12 @@ Compared with the video part of the reference player, whose functions were taken
 | Function | Status |
 | --- | --- |
 | Paused: one wheel notch is one picture, both ways | Yes |
+| Wheel over the timeline: one picture, also out of the running video | Yes |
+| Pulling with the wheel button held: one picture every 8 points | Yes |
 | Ctrl + wheel zooms at the mouse, drag moves, double-click resets | Yes |
 | Play a folder, sorted by name (1, 2, 10), next one opened in advance, unplayable files skipped | Yes |
 | Switch between videos in a list | Yes |
+| Played folders stay in the list, also after a restart, until removed by hand | Yes |
 | Speed slider always in view, 0.1x to 4x | Yes |
 
 ## Playback
@@ -52,7 +55,7 @@ Compared with the video part of the reference player, whose functions were taken
 | Playlist: add, reorder, remove | Built |
 | Save a playlist | No |
 | Open a web address | No |
-| Library that watches folders | No (use *Play a folder* and the recent folders) |
+| Library that watches folders | No (played folders are remembered) |
 | Cast to a device | No |
 | Protected (DRM) videos | No |
 | Interlaced video is smoothed | No |
