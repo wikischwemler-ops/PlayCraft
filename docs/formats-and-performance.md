@@ -64,3 +64,5 @@ Checked in the running player with numbered pictures: 40 notches forward and 40 
 With the analysis open, videos still played without leaving out a picture (1080p60 and 4K30), also while all pictures of the same video were measured in the background; drawing an update took 1 ms at most in 95 of 100 cases. Measuring a whole file needs about 0.4 s for a song of half a minute. For a video it is roughly 8 ms per 1080p picture and 25 ms per 4K picture, most of it for fetching the picture from the graphics card.
 
 Windows reports a wrong time after a jump in a FLAC file, in the test files 0.06 to 0.36 s off. PlayCraft reads the number of the block from the file instead, so the time, the graphs and jumps are exact to the sample. The sound of TS files, which do not count from 0, is placed right as well.
+
+Now and then Windows never comes back from reading after a jump in MP3, AAC, WMA and TS files (in the test 2 of about 3300 jumps, more with several files at once). PlayCraft opens the sound of such files again for every jump, which takes 5 to 12 ms. A test with many jumps at the same time guards this.

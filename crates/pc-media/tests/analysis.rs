@@ -130,3 +130,28 @@ fn flac_times_are_true_after_jumps() {
         }
     }
 }
+
+#[test]
+fn many_jumps_never_hang() {
+    // reading after a jump in an MP3 file sometimes never came back, more often
+    // with several files at the same moment
+    let (done, all) = std::sync::mpsc::channel();
+    for _ in 0..7 {
+        let done = done.clone();
+        std::thread::spawn(move || {
+            let r = AudioReader::open_unchanged(&data("tone.mp3"), None).unwrap();
+            for i in 0..100 {
+                // the decoder is at work when the jump comes
+                let _ = r.next().unwrap();
+                let to = f64::from(i * 37 % 25) / 10.0;
+                r.seek((to * 1e7) as i64).unwrap();
+                let (t, _) = r.next().unwrap().unwrap();
+                assert!((t as f64 / 1e7 - to).abs() < 0.5, "{to}: {t}");
+            }
+            done.send(()).unwrap();
+        });
+    }
+    for _ in 0..7 {
+        all.recv_timeout(Duration::from_secs(60)).expect("hangs");
+    }
+}
