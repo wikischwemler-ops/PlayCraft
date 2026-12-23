@@ -7,6 +7,7 @@ mod icon;
 mod music;
 mod panels;
 mod platform;
+mod science;
 mod stats;
 mod theme;
 #[cfg(feature = "uitest")]

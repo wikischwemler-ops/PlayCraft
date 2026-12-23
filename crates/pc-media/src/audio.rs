@@ -246,7 +246,7 @@ fn play(o: &Output, r: &AudioReader, track: u32, shared: &Shared) -> Result<bool
             stretch = Stretch::new(speed);
             start = pos;
             written = 0;
-            shared.scope().clear();
+            shared.scope().restart();
             r.seek((pos * TICKS) as i64)?;
             eof = fill(
                 &mut queue,

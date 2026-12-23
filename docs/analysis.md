@@ -57,3 +57,26 @@ Against FFmpeg (`ebur128`, `astats`, `signalstats`), with songs and test clips m
 Not compared: HDR, and sound with other channel layouts than mono, stereo and 5.1.
 
 The time of a sound counts from the first sample Windows delivers. AAC files begin with about 20 ms that the encoder added.
+
+## Measurements in 3D while the music plays
+
+Right click on the moving picture under a song and choose one. These six show the sound that is heard, **after** the equalizer and before the volume. While paused they stand still and can be turned, zoomed and read.
+
+They move calmly, so they can be watched, and this is what is done for it:
+
+- Notes and summits (pitch helix, stereo field) rise with a time constant of 0.12 s and fall by 30 dB per second, like a level meter. A tone that lasts reads its real level; a very short one reads lower.
+- Phase space, analytic signal and stereo trace show a piece of the wave in slow motion, 125 times slower than the sound. Every 2.5 seconds the next piece fades in, so the picture can be up to 3.3 seconds behind. Their curves contain only sound up to 500 Hz (nothing is left above 750 Hz).
+- The numbers beside the name change twice a second; under the mouse they follow at once.
+
+0 dB is a sine at full scale. Levels of both channels together are the mean of their powers, so a tone in only one channel reads 3 dB lower. Seconds are seconds of listening, also at another speed. The sample rate is 48 kHz.
+
+| Look | What is measured |
+| --- | --- |
+| Waterfall spectrum | Hann window of 4096 samples (85 ms), a new row every 64 ms, 4.2 s in view, not smoothed; highest level in each of 120 equal musical steps from 20 Hz to 20 kHz. Peaks are corrected between the steps of the transform. Tones closer than about 40 Hz run into each other |
+| Pitch helix | One turn is one octave, C2 to B8, A4 = 440 Hz; the strongest tone of every semitone with its distance in cents, down to -60 dB. Window 0.68 s below C5, 0.17 s from there on, which tells neighbouring semitones apart down to C2; short notes read lower for that reason |
+| Stereo field | Same window as the waterfall; level over pitch and side in 60 x 41 places. The side comes from the levels of both channels alone, so opposite sound of equal level lies in the middle. Height and place of a summit are measured, its slopes are only drawn so that it can be seen |
+| Phase space | 40 ms of both channels mixed, each value against the values one and two delays earlier. The delay is the first zero of the autocorrelation, at most 16.7 ms, found anew for every piece; a pure tone gives a ring |
+| Analytic signal | 25 ms of both channels mixed: real part, imaginary part (Hilbert transform over 16384 samples) and envelope (orange), the wave as a shadow on the wall |
+| Stereo trace | 60 ms of left against right like on a vector scope: equal sound up and down, opposite sound sideways. Correlation and level (RMS, a sine at full scale is 0 dB) are those of the whole sound of the last 0.3 s, not only up to 500 Hz |
+
+Checked with a file of three tones, 220 Hz only left, 1 kHz in the middle and 5 kHz only right: pitch, side, levels (-23.0 dB), correlation (+0.20) and envelope (-26.0 dB, the 220 Hz alone) were those of the file.

@@ -13,6 +13,7 @@ use anyhow::{Context, Result};
 use pc_core::playlist::is_audio;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -182,29 +183,73 @@ impl State {
     }
 }
 
-/// The sound of the last second, for the spectrum.
-#[derive(Default)]
+/// Seconds of heard sound that are kept.
+pub const HISTORY: f32 = 4.5;
+
+/// The sound of the last seconds, for the spectrum and the measurements.
 pub(crate) struct Scope {
+    /// Another one for each opened file.
+    id: u64,
     /// Left and right, before the volume. The last pair is number `written`.
     recent: VecDeque<[f32; 2]>,
     written: u64,
+    /// Number of the first pair since the sound was started last.
+    start: u64,
     /// Samples heard so far, and when that was asked.
     heard: Option<(u64, Instant)>,
+    /// End of the last answer; the clock of the sound may step back a little.
+    last: u64,
+}
+
+impl Default for Scope {
+    fn default() -> Scope {
+        static ID: AtomicU64 = AtomicU64::new(1);
+        Scope {
+            id: ID.fetch_add(1, Ordering::Relaxed),
+            recent: VecDeque::new(),
+            written: 0,
+            start: 0,
+            heard: None,
+            last: 0,
+        }
+    }
 }
 
 impl Scope {
-    pub fn clear(&mut self) {
-        *self = Scope::default();
+    /// The sound starts anew somewhere. What was heard stays, the rest is dropped.
+    pub fn restart(&mut self) {
+        let end = self.end(false);
+        self.recent.truncate(
+            self.recent
+                .len()
+                .saturating_sub((self.written - end) as usize),
+        );
+        self.written = end;
+        self.start = end;
+        self.last = end;
+        self.heard = None;
+    }
+    /// Number of the pair heard right now.
+    fn end(&self, playing: bool) -> u64 {
+        let now = self.heard.map_or(0, |(at, when)| {
+            let since = when.elapsed().as_secs_f64().min(0.1);
+            at + if playing {
+                (since * RATE as f64) as u64
+            } else {
+                0
+            }
+        });
+        now.max(self.last).min(self.written)
     }
     pub fn push(&mut self, v: [f32; 2]) {
         self.recent.push_back(v);
         self.written += 1;
-        if self.recent.len() > RATE as usize {
+        if self.recent.len() > (RATE as f32 * HISTORY) as usize {
             self.recent.pop_front();
         }
     }
     pub fn heard(&mut self, n: u64) {
-        self.heard = Some((n, Instant::now()));
+        self.heard = Some((self.start + n, Instant::now()));
     }
 }
 
@@ -491,6 +536,20 @@ impl Engine {
             .range(end.saturating_sub(n)..end)
             .copied()
             .collect()
+    }
+
+    /// The last `n` pairs of samples that were heard, also while paused: number of the
+    /// file, number of the last pair, the pairs. The numbers go on after a pause and
+    /// after a jump, so the history shows what was really heard. At most `HISTORY`
+    /// seconds.
+    pub fn history(&self, n: usize) -> (u64, u64, Vec<[f32; 2]>) {
+        let playing = self.is_playing();
+        let mut s = self.shared.scope();
+        let end = s.end(playing);
+        s.last = end;
+        let stop = s.recent.len().saturating_sub((s.written - end) as usize);
+        let part = s.recent.range(stop.saturating_sub(n)..stop);
+        (s.id, end, part.copied().collect())
     }
 
     pub fn tracks(&self) -> (Vec<(u32, String)>, Option<u32>) {

@@ -1,5 +1,6 @@
 //! The moving pictures under a song. All show the sound that is heard right now.
 
+use crate::science::Science;
 use crate::theme;
 use eframe::egui::{self, epaint, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2};
 use pc_core::colours::Colours;
@@ -15,18 +16,18 @@ pub const PITCH: (f32, f32) = (22.1, 22.1 * 1024.0);
 const LINES: usize = 10;
 /// Rows of the mountains, and how long one takes to the next place.
 const ROWS: usize = 18;
-const ROW_SECONDS: f32 = 0.07;
+const ROW_SECONDS: f32 = 0.12;
 const RIDGE: usize = 96;
 /// The mountains in 3D: rows and columns of the net, and seconds per row.
 const DEEP: usize = 40;
 const WIDE: usize = 72;
-const DEEP_SECONDS: f32 = 0.055;
+const DEEP_SECONDS: f32 = 0.1;
 /// Ranges of pitch that each have their own direction.
 const BANDS: usize = 30;
 /// How long a dot of the stage leaves a trace, and how often it is set.
-const TRACE: f32 = 0.9;
+const TRACE: f32 = 1.4;
 const TRACE_STEP: f32 = 0.045;
-const LIGHT: Color32 = Color32::from_rgb(240, 255, 251);
+pub const LIGHT: Color32 = Color32::from_rgb(240, 255, 251);
 
 /// Levels per pitch now. Nothing while nothing plays.
 fn heard(engine: Option<&Engine>, n: usize) -> Vec<f32> {
@@ -36,15 +37,42 @@ fn heard(engine: Option<&Engine>, n: usize) -> Vec<f32> {
     }
 }
 
-/// Levels rise at once and sink slowly. True while they still move.
-pub fn animate(bars: &mut Vec<f32>, engine: Option<&Engine>, n: usize, dt: f32) -> bool {
-    sink(bars, &heard(engine, n), 1.4 * dt.min(0.1))
+/// How much of the way to a new value is done after `dt` seconds.
+fn ease(dt: f32, seconds: f32) -> f32 {
+    1.0 - (-dt / seconds).exp()
 }
 
-fn sink(bars: &mut Vec<f32>, new: &[f32], by: f32) -> bool {
+/// How loud it is for the lines, 0 to 1: the peak of the last 40 ms against the usual
+/// peak of this song, so quiet songs swing as well.
+fn swing(engine: Option<&Engine>, usual: &mut f32, dt: f32) -> f32 {
+    let s = engine.map_or(Vec::new(), |e| e.heard_both(1920));
+    if s.is_empty() {
+        return 0.0;
+    }
+    let peak = s.iter().flatten().fold(0.0f32, |m, v| m.max(v.abs()));
+    if *usual == 0.0 {
+        *usual = peak;
+    }
+    *usual += (peak - *usual) * ease(dt, 1.0);
+    let v = peak / (*usual * 2.5 + 0.01);
+    (v * 1.8).min(1.0).sqrt()
+}
+
+/// Levels rise quickly but softly and sink slowly. True while they still move.
+pub fn animate(bars: &mut Vec<f32>, engine: Option<&Engine>, n: usize, dt: f32) -> bool {
+    sink(bars, &heard(engine, n), 0.8, dt.min(0.1))
+}
+
+/// `fall` is the way down in a second.
+fn sink(bars: &mut Vec<f32>, new: &[f32], fall: f32, dt: f32) -> bool {
     bars.resize(new.len(), 0.0);
+    let up = ease(dt, 0.07);
     for (b, v) in bars.iter_mut().zip(new) {
-        *b = v.max(*b - by);
+        *b = if v > b {
+            *b + (v - *b) * up
+        } else {
+            v.max(*b - fall * dt)
+        };
     }
     bars.iter().any(|b| *b > 0.0)
 }
@@ -67,7 +95,7 @@ pub fn paint_bars(p: &egui::Painter, r: Rect, bars: &[f32], gap: f32) {
 }
 
 /// A thin line with soft edges as part of a mesh, so later fields can hide it.
-fn thread(m: &mut epaint::Mesh, a: (Pos2, Color32), b: (Pos2, Color32)) {
+pub fn thread(m: &mut epaint::Mesh, a: (Pos2, Color32), b: (Pos2, Color32)) {
     let across = (b.0 - a.0).normalized().rot90() * 1.1;
     let base = m.vertices.len() as u32;
     for (q, c) in [a, b] {
@@ -81,8 +109,8 @@ fn thread(m: &mut epaint::Mesh, a: (Pos2, Color32), b: (Pos2, Color32)) {
     }
 }
 
-fn word(p: &egui::Painter, at: Pos2, side: Align2, text: &str) {
-    p.text(at, side, text, FontId::proportional(12.0), theme::MUTED);
+pub fn word(p: &egui::Painter, at: Pos2, side: Align2, text: &str) -> Rect {
+    p.text(at, side, text, FontId::proportional(12.0), theme::MUTED)
 }
 
 /// Dark to light for levels from 0 to 1.
@@ -95,7 +123,7 @@ fn tint(t: f32) -> Color32 {
 }
 
 /// A point of a net, how near it is and how loud.
-type Knot = (Pos2, f32, f32);
+pub type Knot = (Pos2, f32, f32);
 
 #[derive(Default)]
 pub struct Visual {
@@ -108,29 +136,77 @@ pub struct Visual {
     age: f32,
     /// Moves the lines up and down and turns the head.
     phase: f32,
+    /// Usual peak of the song, for the lines.
+    usual: f32,
     /// Where the pitches come from, calmed down.
     places: Vec<Source>,
     /// Earlier places of the stage: point, level, age.
     traces: VecDeque<(Vec2, f32, f32)>,
-    /// How far the user has turned the looks in 3D: sideways and tipped.
+    /// How the user has turned and zoomed each of the looks in 3D.
+    views: [Stand; Look::ALL.len()],
+    /// The one of the look on the screen.
     turn: Vec2,
+    science: Science,
+}
+
+/// Turned sideways and tipped, zoomed, moved on the screen.
+#[derive(Clone, Copy)]
+struct Stand {
+    turn: Vec2,
+    zoom: f32,
+    shift: Vec2,
+}
+
+impl Default for Stand {
+    fn default() -> Stand {
+        Stand {
+            turn: Vec2::ZERO,
+            zoom: 1.0,
+            shift: Vec2::ZERO,
+        }
+    }
 }
 
 impl Visual {
     pub fn clear(&mut self) {
-        let (look, turn) = (self.look, self.turn);
-        *self = Visual::default();
-        (self.look, self.turn) = (look, turn);
+        *self = Visual {
+            look: self.look,
+            views: self.views,
+            science: std::mem::take(&mut self.science),
+            ..Visual::default()
+        };
     }
 
     /// Pulling with the mouse turns the looks in 3D.
-    pub fn pull(&mut self, by: Vec2) {
-        self.turn.x = (self.turn.x + by.x * 0.008).rem_euclid(TAU);
-        self.turn.y = (self.turn.y + by.y * 0.006).clamp(-0.45, 0.8);
+    pub fn pull(&mut self, look: Look, by: Vec2) {
+        let turn = &mut self.views[look as usize].turn;
+        turn.x = (turn.x + by.x * 0.008).rem_euclid(TAU);
+        turn.y = (turn.y + by.y * 0.006).clamp(-0.6, 1.1);
+    }
+
+    /// Ctrl and the wheel zoom at the mouse.
+    pub fn zoom(&mut self, look: Look, r: Rect, notches: f32, mouse: Pos2) {
+        let v = &mut self.views[look as usize];
+        let zoom = (v.zoom * 1.15f32.powf(notches)).clamp(1.0, 8.0);
+        let from = mouse - r.center();
+        v.shift = from - (from - v.shift) * (zoom / v.zoom);
+        v.zoom = zoom;
+        // the picture never leaves its place
+        let most = r.size() * (zoom - 1.0) / 2.0;
+        v.shift = v.shift.clamp(-most, most);
+    }
+
+    pub fn reset(&mut self, look: Look) {
+        self.views[look as usize] = Stand::default();
     }
 
     pub fn is_3d(look: Look) -> bool {
-        matches!(look, Look::Head | Look::Terrain)
+        matches!(look, Look::Head | Look::Terrain) || look.is_measure()
+    }
+
+    /// The values of a measurement in words.
+    pub fn measured(&self) -> &str {
+        &self.science.text
     }
 
     #[cfg(feature = "uitest")]
@@ -145,7 +221,7 @@ impl Visual {
 
     /// These need more height than a spectrum.
     pub fn is_tall(look: Look) -> bool {
-        matches!(look, Look::Head | Look::Circle | Look::Terrain)
+        matches!(look, Look::Circle) || Visual::is_3d(look)
     }
 
     /// Draws one look and moves it on by `dt` seconds. `ground` is the colour behind
@@ -156,7 +232,7 @@ impl Visual {
         r: Rect,
         (look, colours): (Look, Colours),
         engine: Option<&Engine>,
-        dt: f32,
+        (dt, mouse): (f32, Option<Pos2>),
         ground: impl Fn(f32) -> Color32,
     ) -> bool {
         let dt = dt.min(0.1);
@@ -164,6 +240,17 @@ impl Visual {
             self.clear();
             self.look = look;
         }
+        let place = r;
+        let stand = self.views[look as usize];
+        self.turn = stand.turn;
+        let r = Rect::from_center_size(r.center() + stand.shift, r.size() * stand.zoom);
+        let near;
+        let p = if stand.zoom > 1.0 {
+            near = p.with_clip_rect(place.expand2(Vec2::new(20.0, 12.0)));
+            &near
+        } else {
+            p
+        };
         match look {
             Look::Bars => {
                 let n = if r.width() > 700.0 { 80 } else { 40 };
@@ -171,7 +258,7 @@ impl Visual {
                 paint_bars(p, r, &self.levels, 0.3);
                 moves
             }
-            Look::Lines => self.lines(p, r, &heard(engine, LINES), dt),
+            Look::Lines => self.lines(p, r, engine, dt),
             Look::Mountains => self.mountains(p, r, &heard(engine, RIDGE), dt, ground),
             Look::Terrain => self.terrain(p, r, &heard(engine, WIDE), dt, colours),
             Look::Dots => {
@@ -193,6 +280,12 @@ impl Visual {
                 let moves = self.listen(engine, dt);
                 self.stage(p, r, dt) || moves
             }
+            _ => {
+                let s = &mut self.science;
+                s.show(p, r, (look, colours), engine, self.turn, mouse);
+                // stands still as soon as the music does
+                false
+            }
         }
     }
 
@@ -203,14 +296,18 @@ impl Visual {
             _ => vec![Source::default(); BANDS],
         };
         self.places.resize(BANDS, Source::default());
-        let ease = 1.0 - (-dt / 0.09).exp();
+        let (turn, up) = (ease(dt, 0.25), ease(dt, 0.08));
         for (p, n) in self.places.iter_mut().zip(new) {
             // a silent band keeps its direction while it sinks
             if n.level > 0.0 {
-                p.side += (n.side - p.side) * ease;
-                p.front += (n.front - p.front) * ease;
+                p.side += (n.side - p.side) * turn;
+                p.front += (n.front - p.front) * turn;
             }
-            p.level = n.level.max(p.level - 1.6 * dt);
+            p.level = if n.level > p.level {
+                p.level + (n.level - p.level) * up
+            } else {
+                n.level.max(p.level - 0.8 * dt)
+            };
         }
         self.levels = self.places.iter().map(|p| p.level).collect();
         self.levels.iter().any(|v| *v > 0.0)
@@ -246,7 +343,7 @@ impl Visual {
         let size = r.height().min(r.width()) * 0.29;
         let middle = r.center() + Vec2::new(0.0, r.height() * 0.05);
         let (ys, yc) = ((self.phase * 0.35).sin() * 0.45 - self.turn.x).sin_cos();
-        let (ps, pc) = (0.5 + self.turn.y).sin_cos();
+        let (ps, pc) = (0.5 + self.turn.y).clamp(-0.4, 1.5).sin_cos();
         // x right, y up, z to the front; gives the point and how near it is
         let see = |v: [f32; 3]| {
             let (x, d) = (v[0] * yc + v[2] * ys, v[0] * ys - v[2] * yc);
@@ -446,33 +543,41 @@ impl Visual {
     }
 
     /// Thin lines that swing in place: time changes only the height, never the form.
-    fn lines(&mut self, p: &egui::Painter, r: Rect, new: &[f32], dt: f32) -> bool {
-        self.levels.resize(LINES, 0.0);
-        let ease = 1.0 - (-dt / 0.13).exp();
-        for (l, v) in self.levels.iter_mut().zip(new) {
-            *l += (v - *l) * ease;
-        }
-        let whole = self.levels.iter().sum::<f32>() / LINES as f32;
-        let moves = whole > 0.004;
+    fn lines(&mut self, p: &egui::Painter, r: Rect, engine: Option<&Engine>, dt: f32) -> bool {
+        let new = swing(engine, &mut self.usual, dt);
+        self.levels.resize(1, 0.0);
+        let level = &mut self.levels[0];
+        // up within a tenth of a second, down much slower
+        *level += (new - *level) * ease(dt, if new > *level { 0.12 } else { 0.4 });
+        let level = *level;
+        let moves = level > 0.004;
         if moves {
-            self.phase += dt * 5.0;
+            self.phase += dt * 4.0;
         }
         let form =
             |x: f32| x.sin() * 0.5 + (x * 2.13 + 1.7).sin() * 0.3 + (x * 4.7 + 0.3).sin() * 0.2;
-        // the deepest pitch last, so its line lies on top
+        // a very high place would turn the lines into needles
+        let most = (r.height() * 0.5 - 4.0).min(r.width() * 0.24);
+        let steps = (r.width() / 3.0).max(1.0) as usize;
         for j in (0..LINES).rev() {
             let turn = j as f32 * 0.9;
-            // each line follows a pitch of its own and the whole a little
-            let level = (self.levels[j] * 1.1 + whole * 0.6).min(1.1) + 0.012;
-            let swing = (self.phase * (1.0 - j as f32 * 0.03) + turn * 0.5).sin();
-            let high = r.height() * 0.5 * level * swing;
-            let points: Vec<Pos2> = (0..=(r.width() / 3.0) as usize)
+            let share = level * (1.0 - j as f32 * 0.08) + 0.012;
+            let high = most * share * (self.phase + turn * 0.5).sin();
+            let shape: Vec<f32> = (0..=steps)
                 .map(|i| {
-                    let x = (i as f32 * 3.0).min(r.width());
-                    let u = x / r.width();
+                    let u = i as f32 / steps as f32;
                     let hull = (u * PI).sin().powi(2);
-                    let k = (u * 9.0 + turn).sin() * 0.6 + form(u * 6.0 + turn) * 0.6;
-                    Pos2::new(r.left() + x, r.center().y + hull * high * k)
+                    hull * ((u * 9.0 + turn).sin() * 0.6 + form(u * 6.0 + turn) * 0.6)
+                })
+                .collect();
+            // each line uses the whole height
+            let top = shape.iter().fold(0.001f32, |m, v| m.max(v.abs()));
+            let points: Vec<Pos2> = shape
+                .iter()
+                .enumerate()
+                .map(|(i, k)| {
+                    let x = r.left() + r.width() * i as f32 / steps as f32;
+                    Pos2::new(x, r.center().y + k / top * high)
                 })
                 .collect();
             let c = [theme::ACCENT, LIGHT, Color32::from_rgb(138, 125, 255)][j % 3];
@@ -498,7 +603,7 @@ impl Visual {
         dt: f32,
         ground: impl Fn(f32) -> Color32,
     ) -> bool {
-        let moves = sink(&mut self.levels, new, 1.8 * dt);
+        let moves = sink(&mut self.levels, new, 0.9, dt);
         self.age += dt;
         while self.age >= ROW_SECONDS {
             self.age -= ROW_SECONDS;
@@ -552,7 +657,7 @@ impl Visual {
         dt: f32,
         colours: Colours,
     ) -> bool {
-        sink(&mut self.levels, new, 2.2 * dt);
+        sink(&mut self.levels, new, 1.0, dt);
         self.age += dt;
         while self.age >= DEEP_SECONDS {
             self.age -= DEEP_SECONDS;
@@ -566,7 +671,7 @@ impl Visual {
         let half = (r.width() / r.height() * 0.5).clamp(1.0, 2.4);
         const TOP: f32 = 0.75;
         let (ys, yc) = (0.25 - self.turn.x).sin_cos();
-        let (ps, pc) = (0.6 + self.turn.y).sin_cos();
+        let (ps, pc) = (0.6 + self.turn.y).clamp(0.05, 1.5).sin_cos();
         // x right, y up, z towards the viewer; gives the point and how near it is
         let see = |x: f32, y: f32, z: f32| {
             let (x, z) = (x * yc + z * ys, z * yc - x * ys);
@@ -635,7 +740,7 @@ impl Visual {
 
     /// Rows of lamps, the highest one of each column stays on for a moment.
     fn dots(&mut self, p: &egui::Painter, r: Rect, new: &[f32], dt: f32) -> bool {
-        let moves = sink(&mut self.levels, new, 1.4 * dt);
+        let moves = sink(&mut self.levels, new, 0.8, dt);
         let n = self.levels.len();
         self.peaks.resize(n, (0.0, 0.0));
         let step = r.width() / n as f32;

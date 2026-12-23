@@ -101,6 +101,9 @@ pub fn more_menu(app: &mut App, ui: &Ui, button: &Response) {
             if entry(ui, &next, "V", false) {
                 app.next_look();
             }
+            if entry(ui, "Large cover", "Shift+V", app.cfg.large_cover) {
+                app.toggle_cover();
+            }
         }
         if entry(ui, "Equalizer...", "Ctrl+E", app.cfg.equalizer_on) {
             app.dialog = Some(Dialog::Equalizer);
@@ -866,8 +869,16 @@ fn shortcuts(ui: &mut Ui) {
             "full screen / mini player / playlist",
         ),
         (
-            "V, click below the cover",
+            "V",
             "music: next look of the moving picture, right click to choose",
+        ),
+        (
+            "Shift+V",
+            "music: large cover above the moving picture, or back",
+        ),
+        (
+            "Pull, Ctrl + wheel, 0 on a look in 3D",
+            "turn, zoom at the mouse, as at the start",
         ),
         ("A", "analysis: measured values and graphs"),
         (
