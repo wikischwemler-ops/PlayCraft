@@ -8,8 +8,9 @@
 //! variable frame rate work too.
 
 use crate::audio;
-use crate::reader::{Frame, Sample, VideoReader, TICKS};
-use anyhow::Result;
+use crate::reader::{has_video, AudioReader, Frame, Sample, VideoReader, RATE, TICKS};
+use anyhow::{Context, Result};
+use pc_core::playlist::is_audio;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -27,6 +28,8 @@ pub struct Info {
     pub codec: String,
     pub hardware: bool,
     pub ten_bit: bool,
+    /// Only sound, no pictures.
+    pub music: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -55,6 +58,8 @@ pub(crate) struct State {
     pub gain: f32,
     pub equalizer: [f32; 10],
     ended: bool,
+    /// False for music: there are no pictures to wait for.
+    pictures: bool,
 
     seek: Option<i64>,
     window: VecDeque<Arc<Frame>>,
@@ -78,7 +83,7 @@ impl State {
 
     /// Pictures are there, so clock and sound may start.
     pub fn ready(&self) -> bool {
-        self.playing && self.seek.is_none() && !self.window.is_empty()
+        self.playing && self.seek.is_none() && !(self.pictures && self.window.is_empty())
     }
 
     /// Corrects the clock to the time that is really heard.
@@ -132,8 +137,37 @@ impl State {
         }
     }
 
+    fn finish(&mut self, end: f64) {
+        self.playing = false;
+        self.ended = true;
+        self.at = None;
+        self.base = end;
+        self.generation += 1;
+    }
+
+    /// The last sound of a song has been heard. That is its real end; the length
+    /// in the file can be an estimate.
+    pub fn sound_finished(&mut self, end: f64) {
+        if self.pictures || !self.playing {
+            return;
+        }
+        if let Some(Ok(i)) = &mut self.status {
+            i.duration = end;
+        }
+        self.finish(end);
+    }
+
     /// Picks the picture for the current time and notices the end.
     fn tick(&mut self) {
+        if !self.pictures {
+            // normally the sound says when it is over; without a device the clock
+            let d = self.duration();
+            let silent = self.sound == Some(false) && self.seek.is_none();
+            if self.playing && silent && d > 0.0 && self.position() >= d {
+                self.finish(d);
+            }
+            return;
+        }
         if !self.playing || self.seek.is_some() || self.window.is_empty() {
             return;
         }
@@ -142,18 +176,41 @@ impl State {
         if self.at_end {
             let end = self.window.back().map_or(0.0, |f| f.end() as f64 / TICKS);
             if pos >= end.max(self.duration()) - 0.005 {
-                self.playing = false;
-                self.ended = true;
-                self.at = None;
-                self.base = end.max(self.duration());
-                self.generation += 1;
+                self.finish(end.max(self.duration()));
             }
         }
     }
 }
 
+/// The sound of the last second, for the spectrum.
+#[derive(Default)]
+pub(crate) struct Scope {
+    /// One channel, before the volume. The last sample is number `written`.
+    recent: VecDeque<f32>,
+    written: u64,
+    /// Samples heard so far, and when that was asked.
+    heard: Option<(u64, Instant)>,
+}
+
+impl Scope {
+    pub fn clear(&mut self) {
+        *self = Scope::default();
+    }
+    pub fn push(&mut self, v: f32) {
+        self.recent.push_back(v);
+        self.written += 1;
+        if self.recent.len() > RATE as usize {
+            self.recent.pop_front();
+        }
+    }
+    pub fn heard(&mut self, n: u64) {
+        self.heard = Some((n, Instant::now()));
+    }
+}
+
 pub(crate) struct Shared {
     state: Mutex<State>,
+    scope: Mutex<Scope>,
     signal: Condvar,
     wake: Box<dyn Fn() + Send + Sync>,
 }
@@ -161,6 +218,13 @@ pub(crate) struct Shared {
 impl Shared {
     pub fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    pub fn scope(&self) -> MutexGuard<'_, Scope> {
+        self.scope.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// Tells the UI that there is something new.
+    pub fn wake(&self) {
+        (self.wake)();
     }
     pub fn notify(&self) {
         self.signal.notify_all();
@@ -197,6 +261,7 @@ impl Engine {
                 gain: 1.0,
                 equalizer: [0.0; 10],
                 ended: false,
+                pictures: true,
                 seek: Some(0),
                 window: VecDeque::new(),
                 at_end: false,
@@ -207,6 +272,7 @@ impl Engine {
                 dir: 0,
                 dropped: 0,
             }),
+            scope: Mutex::default(),
             signal: Condvar::new(),
             wake: Box::new(wake),
         });
@@ -289,9 +355,10 @@ impl Engine {
             }
             let end = s.window.back().map_or(0.0, |f| f.end() as f64 / TICKS);
             let last = s.at_end && s.window.back().is_some_and(|f| f.time == s.cur);
-            if s.seek.is_none() && (s.position() >= s.duration().max(end) - 0.01 || last) {
+            let total = s.duration().max(end);
+            if s.seek.is_none() && (total > 0.0 && s.position() >= total - 0.01 || last) {
                 s.base = 0.0;
-                s.seek = Some(0);
+                s.seek = s.pictures.then_some(0);
             }
             s.ended = false;
             s.pending = 0;
@@ -308,11 +375,19 @@ impl Engine {
                 return;
             }
             s.tick();
+            if !s.playing {
+                return;
+            }
+            let heard = s.position();
             s.playing = false;
             s.at = None;
             s.generation += 1;
             if s.seek.is_none() {
-                s.base = s.cur as f64 / TICKS;
+                s.base = if s.pictures {
+                    s.cur as f64 / TICKS
+                } else {
+                    heard
+                };
             }
         });
     }
@@ -337,7 +412,9 @@ impl Engine {
             s.pending = 0;
             s.dir = 0;
             s.ended = false;
-            if s.seek.is_none() && s.covers(ticks) {
+            if !s.pictures && s.status.is_some() {
+                s.seek = None;
+            } else if s.seek.is_none() && s.covers(ticks) {
                 s.show(s.index_of(ticks));
             } else {
                 s.seek = Some(ticks);
@@ -345,8 +422,11 @@ impl Engine {
         });
     }
 
-    /// Pauses and goes `n` pictures forward or (negative) back.
+    /// Pauses and goes `n` pictures forward or (negative) back. Music has none.
     pub fn step(&self, n: i64) {
+        if !self.shared.lock().pictures {
+            return;
+        }
         self.pause();
         self.change(|s| {
             // turning around drops steps that are still open
@@ -379,6 +459,25 @@ impl Engine {
 
     pub fn set_equalizer(&self, gains: [f32; 10]) {
         self.shared.lock().equalizer = gains;
+    }
+
+    /// The `n` samples that lead to the sound heard right now, after the equalizer
+    /// and before the volume. Empty while nothing plays.
+    pub fn heard(&self, n: usize) -> Vec<f32> {
+        if !self.is_playing() {
+            return Vec::new();
+        }
+        let s = self.shared.scope();
+        let Some((at, when)) = s.heard else {
+            return Vec::new();
+        };
+        let now = at + (when.elapsed().as_secs_f64().min(0.1) * RATE as f64) as u64;
+        let ahead = s.written.saturating_sub(now) as usize;
+        let end = s.recent.len().saturating_sub(ahead);
+        s.recent
+            .range(end.saturating_sub(n)..end)
+            .copied()
+            .collect()
     }
 
     pub fn tracks(&self) -> (Vec<(u32, String)>, Option<u32>) {
@@ -491,9 +590,58 @@ fn start_before(v: &mut VideoReader, t: i64) -> Result<Option<Sample>> {
     Ok(None)
 }
 
+/// A song: only the clock is watched here, the sound thread does the rest.
+fn music(path: &Path, shared: &Shared) -> Result<()> {
+    let info = {
+        // a file that gives no sound at all must count as broken
+        let r = AudioReader::open_first(path)?;
+        r.next()?.context("this file has no sound")?;
+        Info {
+            duration: r.duration as f64 / TICKS,
+            codec: r.codec.clone(),
+            music: true,
+            ..Info::default()
+        }
+    };
+    let mut s = shared.lock();
+    s.pictures = false;
+    s.pending = 0;
+    s.status = Some(Ok(info));
+    if let Some(t) = s.seek.take() {
+        s.base = t as f64 / TICKS;
+    }
+    drop(s);
+    shared.notify();
+    shared.wake();
+    loop {
+        let mut s = shared.lock();
+        if s.quit {
+            return Ok(());
+        }
+        if s.at.is_none() && s.ready() && s.sound == Some(false) {
+            s.at = Some(Instant::now());
+        }
+        s.tick();
+        let ended = s.ended;
+        drop(s);
+        if ended {
+            shared.wake();
+        }
+        shared.wait(50);
+    }
+}
+
 impl Worker<'_> {
     fn run(path: &Path, hardware: bool, shared: &Shared) -> Result<()> {
-        let fwd = VideoReader::open(path, hardware)?;
+        if is_audio(path) {
+            return music(path, shared);
+        }
+        let fwd = match VideoReader::open(path, hardware) {
+            Ok(v) => v,
+            // only a file without any video is music; a missing codec is an error
+            Err(_) if !has_video(path).unwrap_or(true) => return music(path, shared),
+            Err(e) => return Err(e),
+        };
         let f = fwd.format();
         let cap = (CACHE_BYTES / f.frame_bytes().max(1)).clamp(16, 300);
         let info = Info {
@@ -503,6 +651,7 @@ impl Worker<'_> {
             codec: fwd.codec.clone(),
             hardware: fwd.is_hardware(),
             ten_bit: f.ten_bit,
+            music: false,
         };
         shared.lock().status = Some(Ok(info));
         shared.notify();

@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 pub const VIDEO_EXTENSIONS: &[&str] = &[
@@ -9,10 +10,26 @@ pub const VIDEO_EXTENSIONS: &[&str] = &[
     "mts", "3gp", "3g2", "3gpp",
 ];
 
-pub fn is_video(path: &Path) -> bool {
+pub const AUDIO_EXTENSIONS: &[&str] = &[
+    "mp3", "m4a", "aac", "flac", "wav", "wma", "ogg", "oga", "opus",
+];
+
+fn has_extension(path: &Path, list: &[&str]) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| VIDEO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+        .is_some_and(|e| list.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+pub fn is_video(path: &Path) -> bool {
+    has_extension(path, VIDEO_EXTENSIONS)
+}
+
+pub fn is_audio(path: &Path) -> bool {
+    has_extension(path, AUDIO_EXTENSIONS)
+}
+
+pub fn is_media(path: &Path) -> bool {
+    is_video(path) || is_audio(path)
 }
 
 /// Compares names the way people count: `clip 2` comes before `clip 10`.
@@ -53,15 +70,41 @@ pub fn file_name(p: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// The videos directly inside `dir`, sorted by name.
-pub fn videos_in(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
-    let mut v: Vec<PathBuf> = std::fs::read_dir(dir)?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| is_video(p) && p.is_file())
-        .collect();
-    v.sort_by(|a, b| natural_cmp(&file_name(a), &file_name(b)));
-    Ok(v)
+/// Most files taken from one folder.
+const MAX_FILES: usize = 20_000;
+
+/// The videos and songs directly inside `dir`, sorted by name, then the songs of
+/// its subfolders: music usually lies in a folder per artist and album.
+pub fn media_in(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut out = Vec::new();
+    collect(dir, 0, &mut out)?;
+    Ok(out)
+}
+
+fn collect(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    let (mut files, mut dirs) = (Vec::new(), Vec::new());
+    for e in std::fs::read_dir(dir)?.flatten() {
+        // links are not followed, so there are no circles
+        let Ok(t) = e.file_type() else { continue };
+        let p = e.path();
+        if t.is_dir() {
+            dirs.push(p);
+        } else if is_audio(&p) || depth == 0 && is_video(&p) {
+            files.push(p);
+        }
+    }
+    let by_name = |a: &PathBuf, b: &PathBuf| natural_cmp(&file_name(a), &file_name(b));
+    files.sort_by(by_name);
+    dirs.sort_by(by_name);
+    out.append(&mut files);
+    out.truncate(MAX_FILES);
+    for d in dirs {
+        if depth < 6 && out.len() < MAX_FILES {
+            // a folder that may not be read does not spoil the others
+            let _ = collect(&d, depth + 1, out);
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,8 +162,9 @@ impl Playlist {
     /// Adds files at the end; files already in the list are skipped.
     pub fn add(&mut self, files: Vec<PathBuf>) {
         let cur = self.current_index().unwrap_or(0);
+        let mut there: HashSet<PathBuf> = self.items.iter().cloned().collect();
         for f in files {
-            if !self.items.contains(&f) {
+            if there.insert(f.clone()) {
                 self.items.push(f);
             }
         }

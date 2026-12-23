@@ -246,6 +246,7 @@ fn play(o: &Output, r: &AudioReader, track: u32, shared: &Shared) -> Result<bool
             stretch = Stretch::new(speed);
             start = pos;
             written = 0;
+            shared.scope().clear();
             r.seek((pos * TICKS) as i64)?;
             eof = fill(
                 &mut queue,
@@ -267,12 +268,16 @@ fn play(o: &Output, r: &AudioReader, track: u32, shared: &Shared) -> Result<bool
                 let p = o.render.GetBuffer(n as u32)? as *mut f32;
                 let out = std::slice::from_raw_parts_mut(p, n * CHANNELS);
                 let step = (gain - volume) / n as f32;
+                let mut scope = shared.scope();
                 for frame in out.as_chunks_mut::<CHANNELS>().0 {
                     volume += step;
+                    let sum: f32 = queue.iter().take(CHANNELS).sum();
+                    scope.push(sum / CHANNELS as f32);
                     for v in frame {
                         *v = (queue.pop_front().unwrap_or(0.0) * volume).clamp(-1.0, 1.0);
                     }
                 }
+                drop(scope);
                 volume = gain;
                 o.render.ReleaseBuffer(n as u32, 0)?;
                 written += n as u64;
@@ -288,11 +293,24 @@ fn play(o: &Output, r: &AudioReader, track: u32, shared: &Shared) -> Result<bool
             }
         }
         let played = o.played()?;
+        shared.scope().heard((played * RATE as f64) as u64);
         // after the last sample the clock runs on by itself
         if played > 0.0 && played < written as f64 / RATE as f64 - 0.02 {
             let mut s = shared.lock();
             if s.generation == gen && s.at.is_some() {
                 s.sync(start + played * speed);
+            }
+        }
+        // SAFETY: plain query of the running client.
+        if eof && queue.is_empty() && unsafe { o.client.GetCurrentPadding()? } == 0 {
+            let mut s = shared.lock();
+            if s.generation == gen {
+                s.sound_finished(start + written as f64 / RATE as f64 * speed);
+            }
+            let ended = !s.playing;
+            drop(s);
+            if ended {
+                shared.wake();
             }
         }
         std::thread::sleep(Duration::from_millis(10));

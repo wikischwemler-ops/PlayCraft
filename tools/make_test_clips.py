@@ -4,6 +4,7 @@ Every test picture carries its number as a row of 16 black or white blocks at th
 top, so tests can read back which picture is on screen.
 
 Usage: python tools/make_test_clips.py small   -> crates/pc-media/tests/data (in the repository)
+       python tools/make_test_clips.py tones   -> the same place
        python tools/make_test_clips.py big     -> .local/clips (only for measurements)
 """
 import subprocess
@@ -59,6 +60,24 @@ def small():
            "setpts='(N+2*floor(N/3))/30/TB'", "-fps_mode", "vfr", "-video_track_timescale", "30000"], sound=False)
 
 
+def tone(name, *args, cover=False):
+    """Three seconds of 440 Hz, with a red cover if wanted."""
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-t", "3", "-i", "sine=frequency=440:sample_rate=44100"]
+    tags = ["-metadata", "title=Tone", "-metadata", "artist=Tester", "-metadata", "album=Tones"]
+    if cover:
+        cmd += ["-f", "lavfi", "-i", "color=c=0xc83c28:s=300x300:d=0.04", "-map", "0", "-map", "1",
+                "-c:v", "mjpeg", "-disposition:v", "attached_pic"]
+    subprocess.run([*cmd, *args, *tags, str(SMALL / name)], check=True)
+
+
+def tones():
+    tone("tone.mp3", "-c:a", "libmp3lame", "-q:a", "9", cover=True)
+    tone("tone.m4a", "-c:a", "aac", "-b:a", "48k", cover=True)
+    tone("tone.flac", "-ar", "16000", "-c:a", "flac")
+    tone("tone.wav", "-ar", "8000", "-c:a", "pcm_s16le")
+    tone("sound_only.mp4", "-c:a", "aac", "-b:a", "48k")
+
+
 def big():
     a = ["-preset", "veryfast", "-b:v", "12M", "-maxrate", "16M", "-bufsize", "24M"]
     noise = ["-vf", "noise=alls=12:allf=t"]
@@ -76,4 +95,4 @@ def big():
 
 
 if __name__ == "__main__":
-    {"small": small, "big": big}[sys.argv[1]]()
+    {"small": small, "tones": tones, "big": big}[sys.argv[1]]()

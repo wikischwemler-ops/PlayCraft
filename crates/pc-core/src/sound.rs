@@ -1,7 +1,7 @@
 //! Sound processing: equalizer and speed change without changing the pitch.
 //! All samples are interleaved stereo at 48 kHz.
 
-const RATE: f32 = 48_000.0;
+pub const RATE: f32 = 48_000.0;
 
 pub const BANDS: [f32; 10] = [
     31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
