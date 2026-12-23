@@ -53,11 +53,11 @@ LicenseFile=..\LICENSE
 Name: "en"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
-en.WelcomeLabel2=This will install [name/ver] on your computer.%n%nPlayCraft is a fast video player: play single videos or whole folders, step through them picture by picture, zoom in and change the speed.%n%nIt is installed only for you and needs no administrator rights.
-en.FinishedLabel=Setup has finished installing [name] on your computer.%n%nTo make it the standard player, right-click a video, choose Open with, then PlayCraft and Always.
+en.WelcomeLabel2=This will install [name/ver] on your computer.%n%nPlayCraft is a fast player for videos and music: play single files or whole folders, step through videos picture by picture, zoom in, change the speed, and see your music in a live spectrum with an equalizer.%n%nIt is installed only for you and needs no administrator rights.
+en.FinishedLabel=Setup has finished installing [name] on your computer.%n%nTo make it the standard player, right-click a video or song, choose Open with, then PlayCraft and Always.
 
 [Tasks]
-Name: "openwith"; Description: "Offer PlayCraft under ""Open with"" for videos"; GroupDescription: "Options:"
+Name: "openwith"; Description: "Offer PlayCraft under ""Open with"" for videos and music"; GroupDescription: "Options:"
 Name: "folder"; Description: "Add ""Play with PlayCraft"" to the menu of folders"; GroupDescription: "Options:"
 Name: "autostart"; Description: "Start PlayCraft with Windows"; GroupDescription: "Options:"; Flags: unchecked
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
@@ -84,10 +84,13 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Root: HKCU; Subkey: "Software\Classes\PlayCraft.Video"; ValueType: string; ValueData: "Video"; Flags: uninsdeletekey; Tasks: openwith
 Root: HKCU; Subkey: "Software\Classes\PlayCraft.Video\DefaultIcon"; ValueType: string; ValueData: "{app}\playcraft.ico"; Tasks: openwith
 Root: HKCU; Subkey: "Software\Classes\PlayCraft.Video\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" ""%1"""; Tasks: openwith
+Root: HKCU; Subkey: "Software\Classes\PlayCraft.Audio"; ValueType: string; ValueData: "Music"; Flags: uninsdeletekey; Tasks: openwith
+Root: HKCU; Subkey: "Software\Classes\PlayCraft.Audio\DefaultIcon"; ValueType: string; ValueData: "{app}\playcraft.ico"; Tasks: openwith
+Root: HKCU; Subkey: "Software\Classes\PlayCraft.Audio\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" ""%1"""; Tasks: openwith
 Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExe}\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" ""%1"""; Flags: uninsdeletekey; Tasks: openwith
 Root: HKCU; Subkey: "Software\PlayCraft"; Flags: uninsdeletekey; Tasks: openwith
 Root: HKCU; Subkey: "Software\PlayCraft\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "PlayCraft"; Tasks: openwith
-Root: HKCU; Subkey: "Software\PlayCraft\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Fast video player"; Tasks: openwith
+Root: HKCU; Subkey: "Software\PlayCraft\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Fast player for videos and music"; Tasks: openwith
 Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "PlayCraft"; ValueData: "Software\PlayCraft\Capabilities"; Flags: uninsdeletevalue; Tasks: openwith
 #define VideoType(str Ext) \
   'Root: HKCU; Subkey: "Software\Classes\.' + Ext + '\OpenWithProgids"; ValueType: string; ValueName: "PlayCraft.Video"; ValueData: ""; Flags: uninsdeletevalue; Tasks: openwith' + NewLine + \
@@ -109,6 +112,18 @@ Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueN
 #emit VideoType("3gp")
 #emit VideoType("3g2")
 #emit VideoType("3gpp")
+#define AudioType(str Ext) \
+  'Root: HKCU; Subkey: "Software\Classes\.' + Ext + '\OpenWithProgids"; ValueType: string; ValueName: "PlayCraft.Audio"; ValueData: ""; Flags: uninsdeletevalue; Tasks: openwith' + NewLine + \
+  'Root: HKCU; Subkey: "Software\PlayCraft\Capabilities\FileAssociations"; ValueType: string; ValueName: ".' + Ext + '"; ValueData: "PlayCraft.Audio"; Tasks: openwith'
+#emit AudioType("mp3")
+#emit AudioType("m4a")
+#emit AudioType("aac")
+#emit AudioType("flac")
+#emit AudioType("wav")
+#emit AudioType("wma")
+#emit AudioType("ogg")
+#emit AudioType("oga")
+#emit AudioType("opus")
 Root: HKCU; Subkey: "Software\Classes\Directory\shell\PlayCraft"; ValueType: string; ValueData: "Play with PlayCraft"; Flags: uninsdeletekey; Tasks: folder
 Root: HKCU; Subkey: "Software\Classes\Directory\shell\PlayCraft"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\playcraft.ico"; Tasks: folder
 Root: HKCU; Subkey: "Software\Classes\Directory\shell\PlayCraft\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" ""%1"""; Tasks: folder

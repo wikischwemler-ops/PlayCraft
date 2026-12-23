@@ -1,10 +1,11 @@
 //! Start page, playlist, menus and dialogs.
 
 use crate::app::{App, Dialog};
+use crate::music::{animate, paint_bars};
 use crate::theme::{self, Icon};
 use crate::updater::{State as Update, VERSION};
 use eframe::egui::{self, popup, Align2, FontId, Pos2, Response, RichText, Sense, Ui, Vec2};
-use pc_core::playlist::file_name;
+use pc_core::playlist::{file_name, is_audio};
 use pc_core::sound::{BANDS, MAX_GAIN, PRESETS};
 use pc_core::time::clock;
 use pc_core::view::View;
@@ -74,23 +75,24 @@ pub fn more_menu(app: &mut App, ui: &Ui, button: &Response) {
             }
             ui.separator();
         }
-        if entry(ui, "Open videos...", "Ctrl+O", false) {
+        if entry(ui, "Open files...", "Ctrl+O", false) {
             app.pick_files(&ctx, false);
         }
         if entry(ui, "Play a folder...", "Ctrl+Shift+O", false) {
             app.pick_folder(&ctx);
         }
         ui.separator();
-        if entry(ui, "Fill window, no black bars", "", false) {
+        let song = app.is_song();
+        if !song && entry(ui, "Fill window, no black bars", "", false) {
             if let Some(p) = app.picture_size() {
                 let r = ctx.available_rect();
                 app.view = View::fill((r.width(), r.height()), p);
             }
         }
-        if entry(ui, "Fit whole picture", "0", app.view.is_reset()) {
+        if !song && entry(ui, "Fit whole picture", "0", app.view.is_reset()) {
             app.view = View::default();
         }
-        if entry(ui, "Rotate 90 degrees", "R", app.turns != 0) {
+        if !song && entry(ui, "Rotate 90 degrees", "R", app.turns != 0) {
             app.turns = (app.turns + 1) % 4;
             app.view = View::default();
         }
@@ -191,7 +193,7 @@ pub fn playlist(app: &mut App, ctx: &egui::Context) {
                 if ui.button("Play folder...").clicked() {
                     app.pick_folder(ctx);
                 }
-                if ui.button("Add videos...").clicked() {
+                if ui.button("Add files...").clicked() {
                     app.pick_files(ctx, true);
                 }
             });
@@ -207,16 +209,10 @@ pub fn playlist(app: &mut App, ctx: &egui::Context) {
                         folders(app, ui);
                     });
                 ui.add_space(6.0);
-                ui.label(RichText::new("Videos").color(theme::MUTED));
+                ui.label(RichText::new("Files").color(theme::MUTED));
             }
             let current = app.list.current_index();
-            let names: Vec<(PathBuf, String)> = app
-                .list
-                .items()
-                .iter()
-                .map(|p| (p.clone(), file_name(p)))
-                .collect();
-            let n = names.len();
+            let n = app.list.items().len();
             let mut play = None;
             let mut remove = None;
             let mut shift = None;
@@ -225,7 +221,19 @@ pub fn playlist(app: &mut App, ctx: &egui::Context) {
                 .auto_shrink(false)
                 .show_rows(ui, 32.0, n, |ui, rows| {
                     for i in rows {
-                        let (path, name) = &names[i];
+                        let path = &app.list.items()[i].clone();
+                        let song = is_audio(path);
+                        let (mut name, mut length) = (file_name(path), 0.0);
+                        if song {
+                            name = app.music.title(path);
+                            if let Some(t) = app.music.tags(path) {
+                                length = t.seconds;
+                                if !t.artist.is_empty() {
+                                    name = format!("{name} - {}", t.artist);
+                                }
+                            }
+                        }
+                        let name = &name;
                         let (r, resp) = ui.allocate_exact_size(
                             Vec2::new(ui.available_width(), 32.0),
                             Sense::click(),
@@ -249,19 +257,28 @@ pub fn playlist(app: &mut App, ctx: &egui::Context) {
                                 col,
                             );
                         }
-                        ui.painter()
-                            .with_clip_rect(r.shrink2(Vec2::new(6.0, 0.0)))
-                            .text(
-                                r.left_center() + Vec2::new(28.0, 0.0),
-                                Align2::LEFT_CENTER,
-                                name,
-                                FontId::proportional(14.0),
-                                col,
+                        let mut room = r.shrink2(Vec2::new(6.0, 0.0));
+                        if length > 0.0 {
+                            let t = ui.painter().text(
+                                r.right_center() - Vec2::new(8.0, 0.0),
+                                Align2::RIGHT_CENTER,
+                                short_clock(length),
+                                FontId::proportional(13.0),
+                                theme::MUTED,
                             );
+                            room.max.x = t.left() - 8.0;
+                        }
+                        ui.painter().with_clip_rect(room).text(
+                            r.left_center() + Vec2::new(28.0, 0.0),
+                            Align2::LEFT_CENTER,
+                            name,
+                            FontId::proportional(14.0),
+                            col,
+                        );
                         if resp.clicked() {
                             play = Some(i);
                         }
-                        let resp = resp.on_hover_text(name);
+                        let resp = resp.on_hover_text(file_name(path));
                         resp.context_menu(|ui| {
                             if ui.button("Play").clicked() {
                                 play = Some(i);
@@ -310,6 +327,16 @@ pub fn playlist(app: &mut App, ctx: &egui::Context) {
         });
 }
 
+/// `3:05`, and `1:02:03` from an hour on.
+fn short_clock(t: f64) -> String {
+    let s = t.round() as u64;
+    if s >= 3600 {
+        clock(t)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
+    }
+}
+
 pub fn home(app: &mut App, ctx: &egui::Context) {
     let mut open: Option<PathBuf> = None;
     egui::CentralPanel::default()
@@ -330,15 +357,17 @@ pub fn home(app: &mut App, ctx: &egui::Context) {
                         ui.vertical(|ui| {
                             ui.label(RichText::new("PlayCraft").font(theme::strong(30.0)));
                             ui.label(
-                                RichText::new("Open a video or play a whole folder.")
-                                    .color(theme::MUTED),
+                                RichText::new(
+                                    "Videos and music: open files or play a whole folder.",
+                                )
+                                .color(theme::MUTED),
                             );
                         });
                     });
                     ui.add_space(20.0);
                     ui.horizontal(|ui| {
                         let main = egui::Button::new(
-                            RichText::new("Open videos")
+                            RichText::new("Open files")
                                 .font(theme::strong(15.0))
                                 .color(theme::DEEP),
                         )
@@ -356,7 +385,7 @@ pub fn home(app: &mut App, ctx: &egui::Context) {
                         }
                         if app.engine.is_some() {
                             let b = egui::Button::new(
-                                RichText::new("Back to the video").font(theme::strong(15.0)),
+                                RichText::new("Back to the player").font(theme::strong(15.0)),
                             )
                             .min_size(Vec2::new(150.0, 42.0));
                             if ui.add(b).clicked() {
@@ -383,16 +412,17 @@ pub fn home(app: &mut App, ctx: &egui::Context) {
                         folders(app, ui);
                     }
                     if !app.cfg.recent_files.is_empty() {
-                        title(ui, "Recent videos");
+                        title(ui, "Recent files");
                         for p in app.cfg.recent_files.clone() {
-                            match recent(ui, Icon::Film, &p, false) {
+                            let icon = if is_audio(&p) { Icon::Note } else { Icon::Film };
+                            match recent(ui, icon, &p, false) {
                                 Some(Pick::Remove) => app.cfg.recent_files.retain(|x| *x != p),
                                 Some(_) => open = Some(p),
                                 None => {}
                             }
                         }
                         ui.add_space(12.0);
-                        if ui.link("Clear the recent videos").clicked() {
+                        if ui.link("Clear the recent files").clicked() {
                             app.cfg.recent_files.clear();
                         }
                     }
@@ -402,7 +432,7 @@ pub fn home(app: &mut App, ctx: &egui::Context) {
         if p.exists() {
             app.open_paths(ctx, vec![p]);
         } else {
-            app.note("This video is not there any more");
+            app.note("This file is not there any more");
         }
     }
 }
@@ -551,7 +581,9 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
                         ui.label(
                             RichText::new(format!("PlayCraft {VERSION}")).font(theme::strong(18.0)),
                         );
-                        ui.label("A fast video player for Windows 11, written in Rust.");
+                        ui.label(
+                            "A fast player for videos and music on Windows 11, written in Rust.",
+                        );
                         ui.label(
                             RichText::new(
                                 "MIT License. Licences of the parts used: THIRD-PARTY-LICENSES.txt",
@@ -591,6 +623,9 @@ fn equalizer(app: &mut App, ui: &mut Ui) {
             });
     });
     ui.add_space(6.0);
+    // what is heard now, each bar above the slider that changes it
+    let (strip, _) = ui.allocate_exact_size(Vec2::new(200.0, 70.0), Sense::hover());
+    let mut middle = Vec::new();
     ui.horizontal(|ui| {
         for (g, hz) in app.cfg.equalizer.iter_mut().zip(BANDS) {
             ui.vertical(|ui| {
@@ -600,7 +635,9 @@ fn equalizer(app: &mut App, ui: &mut Ui) {
                     .vertical()
                     .show_value(false)
                     .step_by(0.5);
-                if ui.add(s).changed() {
+                let s = ui.add(s);
+                middle.push(s.rect.center().x);
+                if s.changed() {
                     app.cfg.equalizer_on = true;
                 }
                 let name = if hz >= 1000.0 {
@@ -612,6 +649,18 @@ fn equalizer(app: &mut App, ui: &mut Ui) {
             });
         }
     });
+    if let (Some(a), Some(b)) = (middle.first(), middle.last()) {
+        let half = (b - a) / 18.0;
+        let r = egui::Rect::from_min_max(
+            Pos2::new(a - half, strip.top()),
+            Pos2::new(b + half, strip.bottom()),
+        );
+        let dt = ui.input(|i| i.stable_dt);
+        if animate(&mut app.music.small_bars, app.engine.as_ref(), 40, dt) {
+            ui.ctx().request_repaint();
+        }
+        paint_bars(ui.painter(), r, &app.music.small_bars, 0.3);
+    }
     if before != (app.cfg.equalizer_on, app.cfg.equalizer) {
         app.apply_sound();
     }
@@ -630,9 +679,9 @@ fn table(ui: &mut Ui, id: &str, rows: &[(&str, String)]) {
         });
 }
 
-fn properties(app: &App, ui: &mut Ui) {
-    let (Some(p), Some(i)) = (app.list.current(), &app.info) else {
-        ui.label("No video is open.");
+fn properties(app: &mut App, ui: &mut Ui) {
+    let (Some(p), Some(i)) = (app.list.current(), app.info.clone()) else {
+        ui.label("No file is open.");
         return;
     };
     let bytes = std::fs::metadata(p).map_or(0, |m| m.len());
@@ -646,34 +695,54 @@ fn properties(app: &App, ui: &mut Ui) {
         ),
         ("Size", format!("{:.1} MB", bytes as f64 / 1e6)),
         ("Length", clock(i.duration)),
-        (
-            "Picture",
-            format!(
-                "{:.0} x {:.0}{}",
-                i.size.0,
-                i.size.1,
-                if i.ten_bit { ", 10 bit" } else { "" }
-            ),
-        ),
-        ("Frame rate", format!("{:.2} per second", i.fps)),
-        ("Video format", i.codec.clone()),
-        (
-            "Decoded by",
-            if i.hardware {
-                "graphics card".into()
-            } else {
-                "processor".into()
-            },
-        ),
     ];
+    if i.music {
+        rows.push(("Sound format", i.codec.clone()));
+        if let Some(t) = app
+            .list
+            .current()
+            .cloned()
+            .and_then(|p| app.music.tags(&p).cloned())
+        {
+            for (k, v) in [("Title", t.title), ("Artist", t.artist), ("Album", t.album)] {
+                if !v.is_empty() {
+                    rows.push((k, v));
+                }
+            }
+        }
+    } else {
+        let deep = if i.ten_bit { ", 10 bit" } else { "" };
+        let by = if i.hardware {
+            "graphics card"
+        } else {
+            "processor"
+        };
+        rows.extend([
+            (
+                "Picture",
+                format!("{:.0} x {:.0}{deep}", i.size.0, i.size.1),
+            ),
+            ("Frame rate", format!("{:.2} per second", i.fps)),
+            ("Video format", i.codec.clone()),
+            ("Decoded by", by.into()),
+        ]);
+    }
     if i.duration > 0.0 {
         rows.insert(
             4,
             (
                 "Bit rate",
-                format!("{:.1} Mbit/s", bytes as f64 * 8.0 / i.duration / 1e6),
+                if i.music {
+                    format!("{:.0} kbit/s", bytes as f64 * 8.0 / i.duration / 1e3)
+                } else {
+                    format!("{:.1} Mbit/s", bytes as f64 * 8.0 / i.duration / 1e6)
+                },
             ),
         );
+    }
+    if i.music {
+        table(ui, "properties", &rows);
+        return;
     }
     let tracks = app
         .engine
@@ -695,16 +764,22 @@ fn properties(app: &App, ui: &mut Ui) {
 fn shortcuts(ui: &mut Ui) {
     let rows = [
         ("Wheel while paused", "one picture back or forward"),
-        ("Wheel over the timeline", "one picture, stops the video"),
-        ("Pull with the wheel button", "move the video finely"),
+        (
+            "Wheel over the timeline",
+            "one picture, stops the video; music: one second",
+        ),
+        (
+            "Pull with the wheel button",
+            "move the video finely, music by seconds",
+        ),
         ("Ctrl + wheel", "zoom at the mouse"),
         ("Drag while zoomed", "move the picture"),
         ("Double-click", "reset the zoom, otherwise full screen"),
         ("Wheel while playing", "volume"),
         ("Click, Space", "play or pause"),
-        (", and .", "one picture back or forward"),
+        (", and .", "one picture (music: one second) back or forward"),
         ("Left / Right", "10 seconds back / 30 seconds forward"),
-        ("Page Up / Page Down", "previous / next video"),
+        ("Page Up / Page Down", "previous / next"),
         ("- / + / Backspace", "slower / faster / normal speed"),
         ("Up / Down / M", "louder / quieter / mute"),
         ("0 / R", "whole picture / rotate"),
@@ -712,7 +787,7 @@ fn shortcuts(ui: &mut Ui) {
             "F / Ctrl+M / Ctrl+L",
             "full screen / mini player / playlist",
         ),
-        ("Ctrl+O / Ctrl+Shift+O", "open videos / play a folder"),
+        ("Ctrl+O / Ctrl+Shift+O", "open files / play a folder"),
     ]
     .map(|(a, b)| (a, b.to_string()));
     table(ui, "shortcuts", &rows);

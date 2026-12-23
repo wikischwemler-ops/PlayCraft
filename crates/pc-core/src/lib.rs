@@ -3,6 +3,7 @@
 pub mod config;
 pub mod playlist;
 pub mod sound;
+pub mod spectrum;
 pub mod subtitles;
 pub mod time;
 pub mod update;

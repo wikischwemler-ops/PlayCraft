@@ -1,6 +1,6 @@
 [package]
 name = "playcraft"
-description = "PlayCraft - a fast video player for Windows 11"
+description = "PlayCraft - a fast player for videos and music on Windows 11"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -25,7 +25,9 @@ rfd = "0.15"
 windows = { version = "0.58", features = [
     "Foundation",
     "Media",
+    "Storage_Streams",
     "Win32_Foundation",
+    "Win32_Graphics_Gdi",
     "Win32_System_Com",
     "Win32_System_Power",
     "Win32_System_Threading",

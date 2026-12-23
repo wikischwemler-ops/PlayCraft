@@ -616,10 +616,65 @@ fn codec_name(g: &GUID) -> String {
     }
 }
 
+/// Apple Lossless as the MP4 reader of Windows names it.
+const ALAC_MP4: GUID = GUID::from_u128(0x616c6163_767a_494d_b478_f29d25dc9037);
+
+/// For example `MP3, 44.1 kHz, stereo`.
+fn sound_name(t: &IMFMediaType) -> String {
+    let known = [
+        (MFAudioFormat_MP3, "MP3"),
+        (MFAudioFormat_AAC, "AAC"),
+        (MFAudioFormat_FLAC, "FLAC"),
+        (MFAudioFormat_ALAC, "ALAC"),
+        (ALAC_MP4, "ALAC"),
+        (MFAudioFormat_PCM, "PCM"),
+        (MFAudioFormat_Float, "PCM"),
+        (MFAudioFormat_Opus, "Opus"),
+        (MFAudioFormat_Vorbis, "Vorbis"),
+        (MFAudioFormat_WMAudioV8, "WMA"),
+        (MFAudioFormat_WMAudioV9, "WMA Pro"),
+        (MFAudioFormat_WMAudio_Lossless, "WMA Lossless"),
+    ];
+    // SAFETY: attribute reads.
+    let (kind, rate, ch) = unsafe {
+        (
+            t.GetGUID(&MF_MT_SUBTYPE).unwrap_or_default(),
+            t.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND).unwrap_or(0),
+            t.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS).unwrap_or(0),
+        )
+    };
+    let mut s = known
+        .iter()
+        .find(|(k, _)| *k == kind)
+        .map_or("other", |k| k.1)
+        .to_string();
+    if rate > 0 {
+        s += &format!(", {} kHz", rate as f64 / 1000.0);
+    }
+    s += &match ch {
+        0 => String::new(),
+        1 => ", mono".into(),
+        2 => ", stereo".into(),
+        n => format!(", {n} channels"),
+    };
+    s
+}
+
 /// Reads one sound track as interleaved 48 kHz stereo floats.
 pub struct AudioReader {
     reader: IMFSourceReader,
     stream: u32,
+    /// Length of the file in 100 ns, 0 if unknown.
+    pub duration: i64,
+    pub codec: String,
+}
+
+/// Whether the file has a video track, readable or not.
+pub fn has_video(path: &Path) -> Result<bool> {
+    init_thread()?;
+    let r = open_reader(path, None, false)?;
+    // SAFETY: only asks for a media type.
+    Ok(unsafe { r.GetNativeMediaType(FIRST_VIDEO, 0) }.is_ok())
 }
 
 /// Names of the sound tracks of a file, in file order.
@@ -659,11 +714,21 @@ pub fn audio_tracks(path: &Path) -> Vec<(u32, String)> {
 }
 
 impl AudioReader {
+    /// Opens the first sound track.
+    pub fn open_first(path: &Path) -> Result<AudioReader> {
+        Self::open(path, MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32)
+    }
+
     pub fn open(path: &Path, stream: u32) -> Result<AudioReader> {
         init_thread()?;
         let reader = open_reader(path, None, true)?;
+        let codec;
         // SAFETY: media type calls on the selected stream.
         unsafe {
+            let native = reader
+                .GetNativeMediaType(stream, 0)
+                .context("this file has no sound")?;
+            codec = sound_name(&native);
             reader.SetStreamSelection(stream, true)?;
             let t = MFCreateMediaType()?;
             t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
@@ -675,7 +740,12 @@ impl AudioReader {
                 .SetCurrentMediaType(stream, None, &t)
                 .context("Windows has no decoder for the sound")?;
         }
-        Ok(AudioReader { reader, stream })
+        Ok(AudioReader {
+            duration: duration_of(&reader),
+            reader,
+            stream,
+            codec,
+        })
     }
 
     pub fn seek(&self, time: i64) -> Result<()> {

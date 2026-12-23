@@ -5,3 +5,4 @@ pub mod engine;
 pub mod front;
 pub mod http;
 pub mod reader;
+pub mod tags;

@@ -1,6 +1,6 @@
 # PlayCraft
 
-A fast video player for Windows 11, written in Rust.
+A fast player for videos and music on Windows 11, written in Rust.
 
 ![A folder playing, with the playlist on the right](docs/images/playing.png)
 *A whole folder as a playlist: click a name to switch.*
@@ -11,13 +11,21 @@ A fast video player for Windows 11, written in Rust.
 ![Slow motion set with the speed slider](docs/images/slow-motion.png)
 *The speed slider is always in view, from 0.1x to 4x.*
 
+![A song with its cover and the live spectrum](docs/images/music.png)
+*Music with cover, title and a live spectrum.*
+
+![The equalizer with the spectrum above its sliders](docs/images/equalizer.png)
+*The equalizer: ten bands, each under the part of the sound it changes.*
+
 ## What it does
 
 - **Picture by picture.** While paused, every notch of the mouse wheel is exactly one picture, forward or back. Over the timeline this works while playing too, and pulling with the wheel button held moves the video just as finely.
 - **Zoom.** Ctrl + wheel zooms in where the mouse is. Drag to move the picture, double-click to reset.
-- **Folders.** Play all videos of a folder in order (1, 2, 10), switch with a click, reorder and remove entries. Folders you played stay in the list, also after a restart, until you remove them.
+- **Folders.** Play all files of a folder in order (1, 2, 10), switch with a click, reorder and remove entries. Folders you played stay in the list, also after a restart, until you remove them.
 - **Speed slider** from 0.1x to 4x; voices keep their pitch.
-- Subtitles (.srt, .vtt), sound tracks, equalizer, shuffle, repeat, full screen, mini player, rotate, media keys.
+- **Music** (MP3, M4A, AAC, FLAC, WAV, WMA, OGG, Opus) with title, artist and cover, whole folders with their subfolders, and it goes on while the window is minimised.
+- **Live spectrum (FFT) and equalizer** with ten bands and presets. The spectrum shows the sound after the equalizer, so you see what a slider does.
+- Subtitles (.srt, .vtt), sound tracks, shuffle, repeat, full screen, mini player, rotate, media keys.
 - Looks for new versions on GitHub and installs them after a click.
 
 The full list, with everything that is still missing: [docs/features.md](docs/features.md).
@@ -29,14 +37,15 @@ The full list, with everything that is still missing: [docs/features.md](docs/fe
 | Wheel while paused, or `,` and `.` | one picture back or forward |
 | Wheel over the timeline | one picture back or forward, also while playing (the video stops) |
 | Hold the wheel button and pull sideways | move the video finely, one picture every 8 points |
-| Wheel while playing, or Up / Down | volume |
+| The same with music | one second instead of one picture, and it goes on playing |
+| Wheel while playing or over a cover, or Up / Down | volume |
 | Ctrl + wheel | zoom at the mouse |
 | Double-click | reset the zoom, otherwise full screen |
 | Click, Space | play or pause |
 | Left / Right | 10 seconds back / 30 seconds forward |
-| Page Up / Page Down | previous / next video |
+| Page Up / Page Down | previous / next |
 | `-` / `+` / Backspace | slower / faster / normal speed |
-| F / Ctrl+M / Ctrl+L | full screen / mini player / playlist |
+| F / Ctrl+M / Ctrl+L / Ctrl+E | full screen / mini player / playlist / equalizer |
 
 All of them are in the player under *Keyboard and mouse* (F1).
 
@@ -48,7 +57,7 @@ PlayCraft decodes with the codecs of Windows. MP4 with H.264 works everywhere; H
 
 ## Privacy
 
-PlayCraft sends no data about you or your videos. At start it asks GitHub for the newest release; this can be switched off under *More options*. Settings and the list of recent videos are kept in `%APPDATA%\PlayCraft\config.json`.
+PlayCraft sends no data about you or your files. At start it asks GitHub for the newest release; this can be switched off under *More options*. Settings and the lists of recent files and folders are kept in `%APPDATA%\PlayCraft\config.json`.
 
 ## Build
 
@@ -69,7 +78,7 @@ powershell -ExecutionPolicy Bypass -File tools\build_installer.ps1
 
 A release consists of `PlayCraft-Setup-<version>.exe` and `SHA256SUMS.txt` from `target\installer`, under the tag `v<version>`. The updater installs only a file whose checksum matches.
 
-`tools/make_demo_clips.py` draws the videos on the pictures above, `tools/make_test_clips.py` the numbered ones for tests (both need FFmpeg, which is not part of PlayCraft).
+`tools/make_demo_clips.py` draws the videos on the pictures above, `tools/make_demo_music.py` makes the songs, `tools/make_test_clips.py` the numbered clips and tones for tests (all need FFmpeg, which is not part of PlayCraft).
 
 ## Branch names
 
