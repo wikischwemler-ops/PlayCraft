@@ -841,14 +841,14 @@ fn properties(app: &mut App, ui: &mut Ui) {
 
 fn shortcuts(ui: &mut Ui) {
     let rows = [
-        ("Wheel while paused", "one picture back or forward"),
+        ("Wheel over a paused video", "one picture back or forward"),
         (
             "Wheel over the timeline",
-            "one picture, then the video goes on; music: one second",
+            "the same as over the video; music: one second",
         ),
         (
             "Pull with the wheel button",
-            "move the video finely, music by seconds",
+            "paused: by pictures; playing and music: by seconds",
         ),
         ("Ctrl + wheel", "zoom at the mouse"),
         (
@@ -860,7 +860,8 @@ fn shortcuts(ui: &mut Ui) {
             "Double-click",
             "video: reset the zoom, otherwise full screen",
         ),
-        ("Wheel while playing", "volume"),
+        ("Wheel over a running video", "2 seconds back or forward"),
+        ("Wheel over a cover", "volume"),
         ("Click, Space", "play or pause"),
         (", and .", "one picture (music: one second) back or forward"),
         ("Left / Right", "10 seconds back / 30 seconds forward"),

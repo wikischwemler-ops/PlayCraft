@@ -9,8 +9,8 @@ Compared with the video part of the reference player, whose functions were taken
 | Function | Status |
 | --- | --- |
 | Paused: one wheel notch is one picture, both ways | Yes |
-| Wheel over the timeline: one picture; a running video goes on half a second after the last notch, a paused one stays paused | Yes |
-| Pulling with the wheel button held: one picture every 8 points; a running video goes on after letting go | Yes |
+| Wheel over the video or the timeline: paused one picture, and it stays paused; playing 2 seconds (in videos under 200 seconds a hundredth of the length, at least half a second), and it goes on | Yes |
+| Pulling with the wheel button held: every 8 points one picture while paused, one second while playing | Yes |
 | Ctrl + wheel zooms at the mouse, drag moves, double-click resets | Yes |
 | Play a folder, sorted by name (1, 2, 10), next one opened in advance, unplayable files skipped | Yes |
 | Switch between videos in a list | Yes |
@@ -68,6 +68,7 @@ Compared with the video part of the reference player, whose functions were taken
 | Previous, next | Yes |
 | Back 10 s, forward 30 s | Built |
 | Shuffle; repeat off, all, one | Built |
+| Time always shown with thousandths of a second | Yes |
 | Volume, mute | Yes |
 | Speed with unchanged pitch | Yes (timing; the sound was not judged by ear) |
 | Equalizer: 10 bands, presets, on/off | Yes (effect measured, sound not judged by ear) |
