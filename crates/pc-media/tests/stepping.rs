@@ -15,7 +15,25 @@ fn number(f: &Frame) -> i64 {
         .sum()
 }
 
-fn open(name: &str) -> Engine {
+/// An engine whose threads have ended before the test program does.
+struct Open(Option<Engine>);
+
+impl std::ops::Deref for Open {
+    type Target = Engine;
+    fn deref(&self) -> &Engine {
+        self.0.as_ref().unwrap()
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        if let Some(e) = self.0.take() {
+            e.close(Duration::from_secs(5));
+        }
+    }
+}
+
+fn open(name: &str) -> Open {
     let p = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/data")
         .join(name);
@@ -26,7 +44,7 @@ fn open(name: &str) -> Engine {
         "{name}: {:?}",
         e.status()
     );
-    e
+    Open(Some(e))
 }
 
 fn settle(e: &Engine) {
@@ -160,10 +178,14 @@ fn pause_keeps_the_shown_picture() {
     let e = open("bframes.mp4");
     e.set_volume(0.0);
     play(&e);
-    std::thread::sleep(Duration::from_millis(600));
+    // a busy computer may need longer than the video does
+    let t = Instant::now();
+    while number(&e.frame().unwrap()) <= 5 {
+        assert!(t.elapsed() < Duration::from_secs(5), "{}", e.describe());
+        std::thread::sleep(Duration::from_millis(5));
+    }
     e.pause();
     let n = shown(&e);
-    assert!(n > 5, "did not play");
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(shown(&e), n);
     e.step(-1);

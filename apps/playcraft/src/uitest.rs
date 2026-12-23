@@ -145,7 +145,11 @@ impl Script {
                     }
                 }
             }
-            "size" => ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(n(1), n(2)))),
+            "size" => {
+                // the last window may have been left maximised
+                ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
+                ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(n(1), n(2))));
+            }
             "state" => self.state = Some(w[1..].join(" ")),
             "shot" => {
                 self.shot = w.get(1).map(PathBuf::from);

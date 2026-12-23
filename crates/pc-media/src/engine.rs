@@ -229,6 +229,17 @@ impl Engine {
         }
     }
 
+    /// Ends the video and waits for its threads, at most `wait`. Needed at the end
+    /// of a program: Windows can hang when it unloads the video driver under them.
+    pub fn close(self, wait: Duration) {
+        let shared = self.shared.clone();
+        drop(self);
+        let t = Instant::now();
+        while Arc::strong_count(&shared) > 1 && t.elapsed() < wait {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
     fn change<R>(&self, f: impl FnOnce(&mut State) -> R) -> R {
         let r = f(&mut self.shared.lock());
         self.shared.notify();

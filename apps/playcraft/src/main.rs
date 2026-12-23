@@ -43,9 +43,13 @@ fn main() -> eframe::Result<()> {
         centered: true,
         ..Default::default()
     };
-    eframe::run_native(
+    let result = eframe::run_native(
         "PlayCraft",
         options,
         Box::new(move |cc| Ok(Box::new(app::App::new(cc, files)))),
-    )
+    );
+    if result.is_ok() {
+        platform::end_process();
+    }
+    result
 }
