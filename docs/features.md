@@ -84,6 +84,7 @@ Compared with the video part of the reference player, whose functions were taken
 | --- | --- |
 | Full screen, controls hide by themselves | Yes |
 | Mini player, always on top | Yes |
+| Opens completely inside the display (13 to 27 inch), content in proportion, back into view after a display change | Yes, a second display not tried |
 | Fill the window without black bars | Built |
 | Rotate; videos of phones are turned upright by themselves | Yes for phone videos, button built |
 | Properties of the file | Yes |

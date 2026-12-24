@@ -16,6 +16,7 @@ mod uitest;
 mod updater;
 mod video;
 mod visual;
+mod window_fit;
 
 use eframe::egui;
 use std::path::PathBuf;
@@ -38,8 +39,8 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("PlayCraft")
-            .with_inner_size([1180.0, 760.0])
-            .with_min_inner_size(app::MIN_SIZE)
+            .with_inner_size(window_fit::SIZE)
+            .with_min_inner_size(window_fit::LEAST_SIZE)
             .with_icon(std::sync::Arc::new(egui::IconData {
                 rgba: icon::rgba(64),
                 width: 64,
