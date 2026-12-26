@@ -35,32 +35,3 @@ jobs:
             target/release/playcraft-mcp.exe
             LICENSE
             THIRD-PARTY-LICENSES.txt
-
-  # Only by hand (Run workflow). Never "latest": the program looks there for its own updates.
-  release:
-    needs: build
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: playcraft-mcp
-          path: artifact
-      - run: |
-          version=$(sed -n 's/^version = "\([0-9.]*\)".*/\1/p' apps/playcraft-mcp/Cargo.toml)
-          test -n "$version"
-          mkdir release && find artifact -type f -exec mv {} release/ \;
-          (cd release && sha256sum playcraft-mcp.exe > SHA256SUMS.txt)
-          text=(--title "PlayCraft MCP $version" --notes-file .github/mcp-release.md)
-          if gh release view "mcp-v$version" > /dev/null 2>&1; then
-            # already published: only update title and text, the files stay
-            gh release edit "mcp-v$version" "${text[@]}"
-          else
-            gh release create "mcp-v$version" release/* --target "$GITHUB_SHA" --latest=false "${text[@]}"
-          fi

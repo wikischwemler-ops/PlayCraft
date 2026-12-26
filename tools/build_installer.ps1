@@ -10,7 +10,7 @@ $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -and $_ -notmatch 'llvm-mi
 # No local folders or user names in the released program (panic messages carry source paths)
 $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { "$env:USERPROFILE\.cargo" }
 $env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$cargoHome=cargo$([char]0x1f)--remap-path-prefix=$root=playcraft"
-cargo build --release -p playcraft -p exe-stamp
+cargo build --release -p playcraft -p playcraft-mcp -p exe-stamp
 if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
 
 New-Item -ItemType Directory -Force target\installer | Out-Null
@@ -21,9 +21,11 @@ if (-not (Test-Path target\installer\playcraft.ico)) { throw 'Icon was not creat
 & target\release\exe-stamp.exe target\release\PlayCraft.exe target\installer\playcraft.ico $version
 if ($LASTEXITCODE -ne 0) { throw 'exe-stamp failed' }
 
-$raw = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$root\target\release\PlayCraft.exe"))
-foreach ($private in $env:USERPROFILE, $root) {
-    if ($raw.IndexOf($private, [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw "PlayCraft.exe contains the local path $private" }
+foreach ($exe in 'PlayCraft.exe', 'playcraft-mcp.exe') {
+    $raw = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$root\target\release\$exe"))
+    foreach ($private in $env:USERPROFILE, $root) {
+        if ($raw.IndexOf($private, [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw "$exe contains the local path $private" }
+    }
 }
 
 # The installer ships the licence texts of all linked components
@@ -39,8 +41,9 @@ $iscc = @($env:ISCC, "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:
 if (-not $iscc) { throw 'Inno Setup 6 (ISCC.exe) not found; specify the path in $env:ISCC' }
 & $iscc "/DAppVersion=$version" packaging\playcraft.iss
 if ($LASTEXITCODE -ne 0) { throw 'ISCC failed' }
-# Checksum the updater compares with; both files belong to a release
-$setup = "PlayCraft-Setup-$version.exe"
-$hash = (Get-FileHash "target\installer\$setup" -Algorithm SHA256).Hash.ToLower()
-[IO.File]::WriteAllText("$root\target\installer\SHA256SUMS.txt", "$hash  $setup`n")
+# Files of a release: setup, MCP server and the checksums the updater compares with
+Copy-Item target\release\playcraft-mcp.exe target\installer
+$files = "PlayCraft-Setup-$version.exe", 'playcraft-mcp.exe'
+$sums = $files | ForEach-Object { "$((Get-FileHash "target\installer\$_" -Algorithm SHA256).Hash.ToLower())  $_`n" }
+[IO.File]::WriteAllText("$root\target\installer\SHA256SUMS.txt", -join $sums)
 Get-ChildItem target\installer\*.exe | ForEach-Object { "$($_.Name)  $([math]::Round($_.Length/1MB,1)) MB" }
