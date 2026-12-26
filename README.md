@@ -53,6 +53,7 @@ A fast player for videos and music on Windows 11, written in Rust.
 - **Live spectrum (FFT) and equalizer** with ten bands and presets. The spectrum shows the sound after the equalizer, so you see what a slider does.
 - **Analysis** of videos and music with calibrated values, graphs and export as CSV: histogram, waveform, vectorscope, sharpness, change between pictures, real picture rate; frequencies in dBFS, spectrogram, loudness after ITU-R BS.1770 / EBU R 128, true peak, correlation. Graphs over time can be zoomed down to a fifth of a second. See [docs/analysis.md](docs/analysis.md).
 - Subtitles (.srt, .vtt), sound tracks, shuffle, repeat, full screen, mini player, rotate, media keys.
+- The window opens completely visible on displays from 13 to 27 inch, its content scales in proportion, and it comes back into view after a display change.
 - Looks for new versions on GitHub and installs them after a click.
 
 The full list, with everything that is still missing: [docs/features.md](docs/features.md).

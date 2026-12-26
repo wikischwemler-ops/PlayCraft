@@ -7,6 +7,7 @@ use crate::stats::Stats;
 use crate::theme::{self, icon_button, sized_button, slider, Icon};
 use crate::updater::{State as Update, Updater};
 use crate::video::Renderer;
+use crate::window_fit::{self, ScreenFit};
 use eframe::egui::{
     self, Align2, Color32, FontId, Key, Pos2, Rect, Sense, Stroke, Ui, Vec2, ViewportCommand,
 };
@@ -29,7 +30,7 @@ pub const OVERLAY: f32 = 88.0;
 const SPEED: (f64, f64) = (0.1, 4.0);
 /// Speeds the slider sticks to.
 const SPEED_STOPS: [f64; 7] = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0];
-pub const MIN_SIZE: Vec2 = Vec2::new(480.0, 320.0);
+const MIN_SIZE: Vec2 = Vec2::new(window_fit::LEAST_SIZE[0], window_fit::LEAST_SIZE[1]);
 const MIN_MINI: Vec2 = Vec2::new(320.0, 180.0);
 /// Widest the row of buttons gets; the timeline above uses the whole window.
 const CONTROLS_WIDTH: f32 = 1000.0;
@@ -101,6 +102,8 @@ pub struct App {
     pub home: bool,
     pub mode: Mode,
     normal_size: Vec2,
+    /// Keeps the window on the display.
+    pub fit: Option<ScreenFit>,
     pub dialog: Option<Dialog>,
     pub cues: Vec<Cue>,
     pub subtitle_files: Vec<PathBuf>,
@@ -173,7 +176,8 @@ impl App {
             list_open: false,
             home: true,
             mode: Mode::Normal,
-            normal_size: Vec2::new(1180.0, 760.0),
+            normal_size: window_fit::SIZE.into(),
+            fit: own_place().then(|| ScreenFit::new(cc)).flatten(),
             dialog: None,
             cues: Vec::new(),
             subtitle_files: Vec::new(),
@@ -729,6 +733,10 @@ impl App {
             send(ViewportCommand::WindowLevel(egui::WindowLevel::Normal));
             send(ViewportCommand::Decorations(true));
             send(ViewportCommand::InnerSize(self.normal_size));
+            // the mini player may have been at the edge of the display
+            if let Some(f) = &self.fit {
+                f.check_soon(ctx);
+            }
         }
         let least = if mode == Mode::Mini {
             MIN_MINI
@@ -1657,6 +1665,11 @@ impl eframe::App for App {
     }
 
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        if self.mode != Mode::Full {
+            if let Some(f) = &mut self.fit {
+                f.update(ctx);
+            }
+        }
         self.rest();
         let began = Instant::now();
         self.background(ctx);
@@ -1901,6 +1914,12 @@ fn seed() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(1, |d| d.as_nanos() as u64)
+}
+
+/// False while a test script decides about size and place of the window.
+fn own_place() -> bool {
+    let given = |name| cfg!(feature = "uitest") && std::env::var_os(name).is_some();
+    !given("PLAYCRAFT_SCRIPT") && !given("PLAYCRAFT_POS")
 }
 
 fn hwnd(cc: &eframe::CreationContext<'_>) -> Option<isize> {
