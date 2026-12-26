@@ -91,6 +91,33 @@ Run `PlayCraft-Setup-<version>.exe` from the releases page. It installs for the 
 
 PlayCraft decodes with the codecs of Windows. MP4 with H.264 works everywhere; HEVC, AV1, VP9 and MPEG-2 can need a free or paid extension from the Microsoft Store. Details: [docs/formats-and-performance.md](docs/formats-and-performance.md).
 
+## AI assistants (MCP)
+
+`playcraft-mcp.exe` lets AI assistants such as Claude look into your videos and songs through the [Model Context Protocol](https://modelcontextprotocol.io). It is a single file and works without the installed player; only `play` needs it.
+
+Download it from the [releases](https://github.com/wikischwemler-ops/PlayCraft/releases) ("MCP server"), put it into a folder of your choice and add it once:
+
+```
+claude mcp add --scope user playcraft -- "C:\Tools\playcraft-mcp.exe"
+```
+
+For Claude Desktop: Settings, Developer, Edit Config:
+
+```json
+{ "mcpServers": { "playcraft": { "command": "C:\\Tools\\playcraft-mcp.exe" } } }
+```
+
+| Tool | What it does |
+|---|---|
+| `library`, `list_media` | Your folders and recent files; videos and songs in a folder |
+| `media_info` | Length, title, artist, picture size and rate, codecs, sound tracks |
+| `video_picture`, `song_cover` | A picture of a video at any time, the cover of a song |
+| `measure_sound` | Loudness (LUFS), true peak, clipping, stereo correlation |
+| `measure_video` | True picture rate, irregular times, black parts |
+| `play` | Opens files or folders in the player |
+
+No tool changes a file. What the assistant looks at goes to the provider of the AI.
+
 ## Privacy
 
 PlayCraft sends no data about you or your files. At start it asks GitHub for the newest release; this can be switched off under *More options*. Settings and the lists of recent files and folders are kept in `%APPDATA%\PlayCraft\config.json`, the places where you stopped watching videos in `config.places.json` beside it. Switching off *Go on where a video was left* deletes that file.

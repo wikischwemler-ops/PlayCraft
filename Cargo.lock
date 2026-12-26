@@ -1909,6 +1909,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "playcraft-mcp"
+version = "1.0.0"
+dependencies = [
+ "image",
+ "pc-core",
+ "pc-media",
+ "serde_json",
+]
+
+[[package]]
 name = "png"
 version = "0.18.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
