@@ -858,6 +858,9 @@ impl App {
         let size = ctx.screen_rect().size();
         if self.analysis.open && (size.x < WINDOW.x || size.y < WINDOW.y) {
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size.max(WINDOW)));
+            if let Some(f) = &self.fit {
+                f.check_soon(ctx);
+            }
         }
         if !self.analysis.open {
             // stops the work in the background
