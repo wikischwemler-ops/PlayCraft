@@ -95,7 +95,7 @@ PlayCraft decodes with the codecs of Windows. MP4 with H.264 works everywhere; H
 
 `playcraft-mcp.exe` lets AI assistants look into your videos and songs through the [Model Context Protocol](https://modelcontextprotocol.io). It is a single file and works without the installed player; only `play` needs it.
 
-Download it from the [releases](https://github.com/wikischwemler-ops/PlayCraft/releases) ("PlayCraft MCP"), put it into a folder of your choice and add it once.
+Download it from the [releases](https://github.com/wikischwemler-ops/PlayCraft/releases/latest), put it into a folder of your choice and add it once.
 
 The server works with every AI program that supports MCP over stdio. Most take this entry in their MCP configuration:
 
