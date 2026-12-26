@@ -57,5 +57,10 @@ jobs:
           test -n "$version"
           mkdir release && find artifact -type f -exec mv {} release/ \;
           (cd release && sha256sum playcraft-mcp.exe > SHA256SUMS.txt)
-          gh release create "mcp-v$version" release/* --target "$GITHUB_SHA" --latest=false \
-            --title "MCP server $version" --notes-file .github/mcp-release.md
+          text=(--title "PlayCraft MCP $version" --notes-file .github/mcp-release.md)
+          if gh release view "mcp-v$version" > /dev/null 2>&1; then
+            # already published: only update title and text, the files stay
+            gh release edit "mcp-v$version" "${text[@]}"
+          else
+            gh release create "mcp-v$version" release/* --target "$GITHUB_SHA" --latest=false "${text[@]}"
+          fi
