@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/pc-core", "crates/pc-media", "apps/playcraft", "tools/exe-stamp"]
+members = ["crates/pc-core", "crates/pc-media", "apps/playcraft", "apps/playcraft-mcp", "tools/exe-stamp"]
 
 [workspace.package]
 version = "0.6.1"

@@ -1,0 +1,37 @@
+name: MCP server
+on:
+  pull_request:
+    paths: ["apps/playcraft-mcp/**", "crates/**", "Cargo.*", "tools/mcp_check.py", ".github/workflows/mcp.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      # The runner has the Visual C++ tools; the result needs no runtime library.
+      RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-msvc
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --component clippy
+      - name: Media Foundation (missing on Windows Server)
+        run: if (-not (Test-Path C:\Windows\System32\mfreadwrite.dll)) { Install-WindowsFeature Server-Media-Foundation }
+      - run: cargo clippy --release --locked -p playcraft-mcp --all-targets -- -D warnings
+      - run: cargo test --release --locked -p playcraft-mcp
+      - run: pip install "mcp>=1.10,<2"
+      - name: Try it with the official client
+        shell: bash
+        run: |
+          python tools/mcp_check.py target/release/playcraft-mcp.exe \
+            'media_info={"path":"crates/pc-media/tests/data/bframes.mp4"}' \
+            'video_picture={"path":"crates/pc-media/tests/data/bframes.mp4","seconds":1}' \
+            'measure_sound={"path":"crates/pc-media/tests/data/tone.mp3"}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: playcraft-mcp
+          path: |
+            target/release/playcraft-mcp.exe
+            LICENSE
+            THIRD-PARTY-LICENSES.txt

@@ -1,0 +1,16 @@
+[package]
+name = "playcraft-mcp"
+description = "MCP server: lets AI assistants look into videos and music, measure them and play them"
+version = "1.0.0" # released apart from the player
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+image.workspace = true
+serde_json.workspace = true
+pc-core = { path = "../../crates/pc-core" }
+pc-media = { path = "../../crates/pc-media" }
+
+[lints]
+workspace = true
