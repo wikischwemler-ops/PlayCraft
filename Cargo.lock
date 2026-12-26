@@ -1916,6 +1916,7 @@ dependencies = [
  "pc-core",
  "pc-media",
  "serde_json",
+ "windows",
 ]
 
 [[package]]

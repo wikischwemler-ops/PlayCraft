@@ -14,6 +14,8 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use windows::core::HSTRING;
+use windows::Win32::System::Registry::{RegGetValueW, HKEY, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -473,13 +475,36 @@ fn measure_video(a: &Value) -> Result<Answer> {
     Ok(out.into())
 }
 
+/// A text from the registry.
+fn registry_text(root: HKEY, key: &str, value: &str) -> Option<String> {
+    let (key, value) = (HSTRING::from(key), HSTRING::from(value));
+    let mut text = [0u16; 1024];
+    let mut bytes = std::mem::size_of_val(&text) as u32;
+    // SAFETY: the buffer and its size in bytes belong together; Windows ends the text with a zero.
+    let r = unsafe {
+        RegGetValueW(
+            root,
+            &key,
+            &value,
+            RRF_RT_REG_SZ,
+            None,
+            Some(text.as_mut_ptr().cast()),
+            Some(&mut bytes),
+        )
+    };
+    let end = text.iter().position(|c| *c == 0)?;
+    (r.is_ok() && end > 0).then(|| String::from_utf16_lossy(&text[..end]))
+}
+
 /// The installed player. `PLAYCRAFT_EXE` names another one.
 fn player() -> Option<PathBuf> {
+    // Entry of the installer (AppId in packaging/playcraft.iss): the user can choose the folder.
+    const ENTRY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{D6AAD820-5940-4ACF-94C3-0BC12752CD00}_is1";
     let beside = std::env::current_exe()
         .ok()
         .map(|p| p.with_file_name("PlayCraft.exe"));
-    let installed = std::env::var_os("LOCALAPPDATA")
-        .map(|p| PathBuf::from(p).join(r"Programs\PlayCraft\PlayCraft.exe"));
+    let installed = registry_text(HKEY_CURRENT_USER, ENTRY, "InstallLocation")
+        .map(|p| PathBuf::from(p).join("PlayCraft.exe"));
     let named = std::env::var_os("PLAYCRAFT_EXE").map(PathBuf::from);
     [named, beside, installed]
         .into_iter()
@@ -520,4 +545,21 @@ fn play(a: &Value) -> Result<Answer> {
         .spawn()
         .map_err(|e| format!("{}: {e}", exe.display()))?;
     Ok(json!({"playing": paths, "player": exe}).into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
+
+    #[test]
+    fn registry() {
+        let key = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+        let name = registry_text(HKEY_LOCAL_MACHINE, key, "ProductName").unwrap();
+        assert!(name.starts_with("Windows"), "{name}");
+        assert_eq!(
+            registry_text(HKEY_LOCAL_MACHINE, key, "no such value"),
+            None
+        );
+    }
 }
