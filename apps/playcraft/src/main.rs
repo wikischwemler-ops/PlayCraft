@@ -6,6 +6,7 @@ mod app;
 mod future;
 mod icon;
 mod music;
+mod palette;
 mod panels;
 mod platform;
 mod science;

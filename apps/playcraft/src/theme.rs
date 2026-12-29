@@ -1,21 +1,82 @@
 //! Colours, fonts and the painted controls.
 
+use crate::palette::{self, Mode};
 use eframe::egui::{
     self, epaint, Color32, CornerRadius, CursorIcon, FontData, FontDefinitions, FontFamily, FontId,
     Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2,
 };
 use std::sync::Arc;
 
-pub const BG: Color32 = Color32::from_rgb(13, 20, 23);
-pub const BAR: Color32 = Color32::from_rgb(20, 29, 33);
-pub const RAISED: Color32 = Color32::from_rgb(31, 43, 48);
-pub const HOVER: Color32 = Color32::from_rgb(44, 60, 66);
-pub const LINE: Color32 = Color32::from_rgb(58, 76, 83);
-pub const TEXT: Color32 = Color32::from_rgb(232, 240, 241);
-pub const MUTED: Color32 = Color32::from_rgb(158, 178, 183);
-pub const ACCENT: Color32 = Color32::from_rgb(95, 211, 188);
-pub const DEEP: Color32 = Color32::from_rgb(20, 50, 59);
-pub const DANGER: Color32 = Color32::from_rgb(244, 132, 112);
+fn rgb(c: u32) -> Color32 {
+    Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
+}
+
+/// Between two colours: 0 = the first, 1 = the second.
+fn mix(a: u32, b: u32, share: f32) -> Color32 {
+    rgb(a).lerp_to_gamma(rgb(b), share)
+}
+
+/// Uses a theme from now on, for the title bar too.
+pub fn choose(ctx: &egui::Context, mode: Mode, id: &str) {
+    let dark = match mode {
+        Mode::Light => false,
+        Mode::Dark => true,
+        Mode::System => ctx.system_theme() == Some(egui::Theme::Dark),
+    };
+    palette::choose(id, dark);
+    let (wish, bar) = match mode {
+        Mode::Light => (egui::ThemePreference::Light, egui::SystemTheme::Light),
+        Mode::Dark => (egui::ThemePreference::Dark, egui::SystemTheme::Dark),
+        Mode::System => (
+            egui::ThemePreference::System,
+            egui::SystemTheme::SystemDefault,
+        ),
+    };
+    ctx.set_theme(wish);
+    ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(bar));
+    apply(ctx);
+}
+
+/// Every frame: with "like Windows" take over a change of Windows.
+pub fn follow(ctx: &egui::Context, mode: Mode, id: &str) {
+    if mode == Mode::System && (ctx.system_theme() == Some(egui::Theme::Dark)) != palette::is_dark()
+    {
+        choose(ctx, mode, id);
+    }
+}
+
+/// Colours of the controls, panels and windows.
+#[rustfmt::skip]
+mod colours {
+    use super::*;
+    pub fn bg() -> Color32 { rgb(palette::bg()) }
+    pub fn bar() -> Color32 { rgb(palette::header()) }
+    pub fn raised() -> Color32 { rgb(palette::surface2()) }
+    pub fn hover() -> Color32 { mix(palette::surface2(), palette::line(), 0.9) }
+    pub fn line() -> Color32 { rgb(palette::line()) }
+    pub fn text() -> Color32 { rgb(palette::text()) }
+    pub fn muted() -> Color32 { rgb(palette::muted()) }
+    pub fn accent() -> Color32 { rgb(palette::accent()) }
+    pub fn on_accent() -> Color32 { rgb(palette::on_accent()) }
+    /// Behind something chosen.
+    pub fn deep() -> Color32 { mix(palette::surface(), palette::accent(), 0.2) }
+    pub fn danger() -> Color32 { rgb(palette::danger()) }
+}
+pub use colours::*;
+
+/// The picture, the looks of the music and the graphs stay dark in every mode.
+#[rustfmt::skip]
+pub mod stage {
+    use super::*;
+    use crate::palette::dark;
+    pub fn bg() -> Color32 { rgb(dark::bg()) }
+    pub fn line() -> Color32 { mix(dark::line(), dark::muted(), 0.25) }
+    pub fn text() -> Color32 { rgb(dark::text()) }
+    pub fn muted() -> Color32 { rgb(dark::muted()) }
+    pub fn accent() -> Color32 { rgb(dark::accent()) }
+    pub fn deep() -> Color32 { mix(dark::surface(), dark::accent(), 0.2) }
+    pub fn danger() -> Color32 { rgb(dark::danger()) }
+}
 
 pub fn strong(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("strong".into()))
@@ -50,42 +111,47 @@ pub fn install(ctx: &egui::Context) {
         fonts.families.insert(family, list);
     }
     ctx.set_fonts(fonts);
-    ctx.options_mut(|o| {
-        o.zoom_with_keyboard = false;
-        o.theme_preference = egui::ThemePreference::Dark;
-    });
-    let mut v = egui::Visuals::dark();
-    v.panel_fill = BG;
-    v.window_fill = RAISED;
-    v.extreme_bg_color = BG;
-    v.override_text_color = Some(TEXT);
-    v.selection.bg_fill = Color32::from_rgb(38, 96, 90);
-    v.selection.stroke = Stroke::new(1.0_f32, ACCENT);
+    ctx.options_mut(|o| o.zoom_with_keyboard = false);
+}
+
+fn apply(ctx: &egui::Context) {
+    let mut v = if palette::is_dark() {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    };
+    v.panel_fill = bg();
+    v.window_fill = rgb(palette::surface());
+    v.extreme_bg_color = rgb(palette::input());
+    v.override_text_color = Some(text());
+    v.selection.bg_fill = accent().gamma_multiply(0.35);
+    v.selection.stroke = Stroke::new(1.0_f32, accent());
     v.window_corner_radius = CornerRadius::same(10);
     v.menu_corner_radius = CornerRadius::same(8);
-    v.window_stroke = Stroke::new(1.0_f32, LINE);
+    v.window_stroke = Stroke::new(1.0_f32, line());
     v.popup_shadow = epaint::Shadow {
         offset: [0, 6],
         blur: 18,
         spread: 0,
-        color: Color32::from_black_alpha(110),
+        color: Color32::from_black_alpha(if palette::is_dark() { 110 } else { 50 }),
     };
     v.window_shadow = v.popup_shadow;
     let w = &mut v.widgets;
     for (s, fill, line) in [
-        (&mut w.noninteractive, RAISED, LINE),
-        (&mut w.inactive, RAISED, LINE),
-        (&mut w.hovered, HOVER, MUTED),
-        (&mut w.active, HOVER, ACCENT),
-        (&mut w.open, HOVER, LINE),
+        (&mut w.noninteractive, raised(), line()),
+        (&mut w.inactive, raised(), line()),
+        (&mut w.hovered, hover(), muted()),
+        (&mut w.active, hover(), accent()),
+        (&mut w.open, hover(), line()),
     ] {
         s.bg_fill = fill;
         s.weak_bg_fill = fill;
         s.bg_stroke = Stroke::new(1.0_f32, line);
-        s.fg_stroke = Stroke::new(1.0_f32, TEXT);
+        s.fg_stroke = Stroke::new(1.0_f32, text());
         s.corner_radius = CornerRadius::same(6);
         s.expansion = 0.0;
     }
+    ctx.set_visuals_of(egui::Theme::Light, v.clone());
     ctx.set_visuals_of(egui::Theme::Dark, v);
     ctx.all_styles_mut(|s| {
         s.spacing.button_padding = Vec2::new(10.0, 6.0);
@@ -342,12 +408,12 @@ pub fn sized_button(
     );
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, tip));
     if enabled && (resp.hovered() || resp.has_focus()) {
-        ui.painter().rect_filled(r, 6.0, HOVER);
+        ui.painter().rect_filled(r, 6.0, hover());
     }
     let col = match (enabled, active) {
-        (false, _) => LINE,
-        (true, true) => ACCENT,
-        (true, false) => TEXT,
+        (false, _) => line(),
+        (true, true) => accent(),
+        (true, false) => text(),
     };
     paint(ui.painter(), icon, r.center(), size / 1.8, col);
     resp.on_hover_text(tip)
@@ -368,18 +434,19 @@ pub fn slider(
     let x = egui::lerp(track.x_range(), value.clamp(0.0, 1.0));
     let bar = |a: f32, b: f32| Rect::from_min_max(Pos2::new(a, y - 2.0), Pos2::new(b, y + 2.0));
     ui.painter()
-        .rect_filled(bar(track.left(), track.right()), 2.0, LINE);
+        .rect_filled(bar(track.left(), track.right()), 2.0, line());
     for m in marks {
         let mx = egui::lerp(track.x_range(), *m);
         ui.painter().line_segment(
             [Pos2::new(mx, y - 6.0), Pos2::new(mx, y + 6.0)],
-            Stroke::new(1.0_f32, MUTED),
+            Stroke::new(1.0_f32, muted()),
         );
     }
-    ui.painter().rect_filled(bar(track.left(), x), 2.0, ACCENT);
+    ui.painter()
+        .rect_filled(bar(track.left(), x), 2.0, accent());
     let big = resp.hovered() || resp.dragged();
     ui.painter()
-        .circle_filled(Pos2::new(x, y), if big { 7.0 } else { 6.0 }, TEXT);
+        .circle_filled(Pos2::new(x, y), if big { 7.0 } else { 6.0 }, text());
     let v = (resp.dragged() || resp.clicked())
         .then(|| resp.interact_pointer_pos())
         .flatten()

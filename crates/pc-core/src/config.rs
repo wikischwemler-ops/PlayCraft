@@ -115,6 +115,10 @@ pub struct Config {
     pub large_cover: bool,
     /// Of the spectrogram.
     pub colours: Colours,
+    /// "light", "dark" or "system" (like Windows).
+    pub mode: String,
+    /// Id of the colour theme.
+    pub theme: String,
     pub recent_files: Vec<PathBuf>,
     /// Folders the user played or added, newest first; they stay until removed by
     /// hand. A folder with both kinds can be in both lists.
@@ -142,6 +146,8 @@ impl Default for Config {
             look: Look::default(),
             large_cover: false,
             colours: Colours::default(),
+            mode: "light".into(),
+            theme: "petrol".into(),
             recent_files: Vec::new(),
             music_folders: Vec::new(),
             video_folders: Vec::new(),

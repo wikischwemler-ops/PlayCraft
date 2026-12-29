@@ -3,7 +3,7 @@
 
 use crate::app::{wheel_turns, App, Mode, OVERLAY};
 use crate::science;
-use crate::theme::{self, Icon};
+use crate::theme::{self, stage, Icon};
 use crate::visual::{Visual, PITCH};
 use eframe::egui::{
     self, epaint, Align2, Color32, FontId, Pos2, Rect, Sense, TextureHandle, Ui, Vec2,
@@ -142,7 +142,7 @@ impl Music {
             let old = self.picture.take().filter(|x| x.of.parent() == p.parent());
             self.picture = Some(Picture {
                 of: p.to_path_buf(),
-                tone: old.as_ref().map_or(theme::DEEP, |o| o.tone),
+                tone: old.as_ref().map_or(stage::deep(), |o| o.tone),
                 texture: None,
             });
         }
@@ -154,7 +154,7 @@ impl Music {
                     .map_or(Vec2::splat(1.0), |t| t.size_vec2()),
                 x.tone,
             ),
-            None => (None, Vec2::splat(1.0), theme::DEEP),
+            None => (None, Vec2::splat(1.0), stage::deep()),
         }
     }
 
@@ -253,7 +253,7 @@ impl App {
                 ui.vertical(|ui| {
                     ui.horizontal(|ui| {
                         ui.add_space(6.0);
-                        ui.label(egui::RichText::new(head).color(theme::MUTED));
+                        ui.label(egui::RichText::new(head).color(theme::muted()));
                     });
                     for look in Look::ALL.into_iter().filter(|l| kind(*l) == i) {
                         let now = look == self.cfg.look;
@@ -301,9 +301,9 @@ impl App {
 
         // background: the colour of the cover, fading out downwards
         let p = ui.painter().with_clip_rect(area);
-        let upper = theme::BG.lerp_to_gamma(tone, 0.45);
+        let upper = stage::bg().lerp_to_gamma(tone, 0.45);
         let mut m = epaint::Mesh::default();
-        for (y, c) in [(area.top(), upper), (area.bottom(), theme::BG)] {
+        for (y, c) in [(area.top(), upper), (area.bottom(), stage::bg())] {
             m.colored_vertex(Pos2::new(area.left(), y), c);
             m.colored_vertex(Pos2::new(area.right(), y), c);
         }
@@ -367,7 +367,7 @@ impl App {
             let look = self.cfg.look;
             let ground = |y: f32| {
                 upper.lerp_to_gamma(
-                    theme::BG,
+                    stage::bg(),
                     ((y - area.top()) / area.height()).clamp(0.0, 1.0),
                 )
             };
@@ -405,7 +405,7 @@ impl App {
                     Align2::CENTER_TOP,
                     if hz == 15e3 { "15k Hz" } else { name },
                     FontId::proportional(12.0),
-                    theme::MUTED,
+                    stage::muted(),
                 );
             }
         } else {
@@ -425,8 +425,8 @@ impl App {
                     );
                 }
                 None => {
-                    p.circle_filled(round.center(), ROUND / 2.0, theme::DEEP);
-                    theme::paint(&p, Icon::Note, round.center(), ROUND * 0.5, theme::ACCENT);
+                    p.circle_filled(round.center(), ROUND / 2.0, stage::deep());
+                    theme::paint(&p, Icon::Note, round.center(), ROUND * 0.5, stage::accent());
                 }
             }
             let values = self.cfg.look.is_measure() && beside;
@@ -434,9 +434,9 @@ impl App {
             let who = [t.artist.as_str(), t.album.as_str()];
             let who: Vec<&str> = who.into_iter().filter(|s| !s.is_empty()).collect();
             let who = who.join("  \u{b7}  ");
-            let mut lines = vec![(title.as_str(), theme::strong(18.0), theme::TEXT)];
+            let mut lines = vec![(title.as_str(), theme::strong(18.0), stage::text())];
             if !who.is_empty() {
-                lines.push((&who, FontId::proportional(14.0), theme::MUTED));
+                lines.push((&who, FontId::proportional(14.0), stage::muted()));
             }
             let lines = lines.into_iter().map(|(s, font, col)| {
                 let mut job = egui::text::LayoutJob::simple(s.into(), font, col, room);
@@ -448,7 +448,7 @@ impl App {
             let mut at = Pos2::new(round.right() + 14.0, round.center().y - high / 2.0);
             for g in lines {
                 let h = g.size().y;
-                p.galley(at, g, theme::TEXT);
+                p.galley(at, g, stage::text());
                 at.y += h;
             }
             return;
@@ -478,19 +478,19 @@ impl App {
             p.layout_job(job)
         };
         let big = if mini { 17.0 } else { 28.0 };
-        let mut lines = vec![line(&title, theme::strong(big), theme::TEXT, 2)];
+        let mut lines = vec![line(&title, theme::strong(big), stage::text(), 2)];
         if let Some(e) = &self.failed {
             lines.push(line(
                 "This song cannot be played",
                 theme::strong(16.0),
-                theme::DANGER,
+                stage::danger(),
                 1,
             ));
-            lines.push(line(e, FontId::proportional(14.0), theme::MUTED, 3));
+            lines.push(line(e, FontId::proportional(14.0), stage::muted(), 3));
         } else {
             for (s, size, col) in [
-                (&t.artist, 0.62 * big, theme::TEXT),
-                (&t.album, 0.54 * big, theme::MUTED),
+                (&t.artist, 0.62 * big, stage::text()),
+                (&t.album, 0.54 * big, stage::muted()),
             ] {
                 if !s.is_empty() {
                     lines.push(line(s, FontId::proportional(size.max(13.0)), col, 1));
@@ -534,14 +534,14 @@ impl App {
                     );
                 }
                 None => {
-                    p.rect_filled(at, 10.0, theme::DEEP);
-                    theme::paint(&p, Icon::Note, at.center(), side * 0.5, theme::ACCENT);
+                    p.rect_filled(at, 10.0, stage::deep());
+                    theme::paint(&p, Icon::Note, at.center(), side * 0.5, stage::accent());
                 }
             }
         }
         for g in lines {
             let h = g.size().y;
-            p.galley(text, g, theme::TEXT);
+            p.galley(text, g, stage::text());
             text.y += h + space;
         }
     }
