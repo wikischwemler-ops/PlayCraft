@@ -158,9 +158,21 @@ fn appearance(app: &mut App, ui: &mut Ui) {
         ui.radio_value(&mut mode, m, name);
     }
     ui.separator();
-    for (i, p) in palette::ALL.iter().enumerate() {
-        ui.radio_value(&mut at, i, p.name);
-    }
+    // Two columns, so that the window stays lower than a small one.
+    let half = palette::ALL.len().div_ceil(2);
+    egui::Grid::new("colours")
+        .num_columns(2)
+        .spacing([18.0, 4.0])
+        .show(ui, |ui| {
+            for i in 0..half {
+                for i in [i, i + half] {
+                    if let Some(p) = palette::ALL.get(i) {
+                        ui.radio_value(&mut at, i, p.name);
+                    }
+                }
+                ui.end_row();
+            }
+        });
     if before != (mode, at) {
         app.cfg.mode = mode.id().into();
         app.cfg.theme = palette::ALL[at].id.into();
@@ -675,30 +687,35 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
         .resizable(false)
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
         .frame(egui::Frame::window(&ctx.style()).inner_margin(14))
-        .show(ctx, |ui| match d {
-            Dialog::Equalizer => equalizer(app, ui),
-            Dialog::Properties => properties(app, ui),
-            Dialog::Shortcuts => shortcuts(ui),
-            Dialog::Appearance => appearance(app, ui),
-            Dialog::Update => update(app, ui),
-            Dialog::About => {
-                ui.horizontal(|ui| {
-                    ui.add(egui::Image::new(&logo(ctx)).fit_to_exact_size(Vec2::splat(56.0)));
-                    ui.vertical(|ui| {
-                        ui.label(
-                            RichText::new(format!("PlayCraft {VERSION}")).font(theme::strong(18.0)),
-                        );
-                        ui.label(
+        .show(ctx, |ui| {
+            let there = crate::motion::opened(ctx, egui::Id::new(("dialog", title)));
+            ui.multiply_opacity(there);
+            match d {
+                Dialog::Equalizer => equalizer(app, ui),
+                Dialog::Properties => properties(app, ui),
+                Dialog::Shortcuts => shortcuts(ui),
+                Dialog::Appearance => appearance(app, ui),
+                Dialog::Update => update(app, ui),
+                Dialog::About => {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Image::new(&logo(ctx)).fit_to_exact_size(Vec2::splat(56.0)));
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new(format!("PlayCraft {VERSION}"))
+                                    .font(theme::strong(18.0)),
+                            );
+                            ui.label(
                             "A fast player for videos and music on Windows 11, written in Rust.",
                         );
-                        ui.label(
+                            ui.label(
                             RichText::new(
                                 "MIT License. Licences of the parts used: THIRD-PARTY-LICENSES.txt",
                             )
                             .color(theme::muted()),
                         );
+                        });
                     });
-                });
+                }
             }
         });
     if !open {

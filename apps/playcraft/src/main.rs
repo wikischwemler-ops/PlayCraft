@@ -5,6 +5,7 @@ mod analysis;
 mod app;
 mod future;
 mod icon;
+mod motion;
 mod music;
 mod palette;
 mod panels;

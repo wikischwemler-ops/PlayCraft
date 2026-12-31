@@ -90,7 +90,7 @@ Compared with the video part of the reference player, whose functions were taken
 | Properties of the file | Yes |
 | Updates: check at start and on request, download, checksum, start of the installer | Yes, tested with release 0.1.0 and by updating an installed 0.1.0 to 0.2.0 |
 | Start page with recent files and folders | Yes |
-| Light (default), dark or like Windows, six colour themes | Yes |
+| Light (default), dark or like Windows, seventeen colour themes | Yes |
 
 ## Files and lists
 
