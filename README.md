@@ -8,7 +8,7 @@ A fast player for videos and music on Windows 11, written in Rust. It moves vide
 
 ![PlayCraft: analysis of a song with spectrogram and loudness](docs/images/analysis-sound.png)
 
-## In short
+## Key points
 
 - Zoom into the picture, speed from 0.1x to 4x with unchanged pitch
 - Whole folders as playlists for videos and music
