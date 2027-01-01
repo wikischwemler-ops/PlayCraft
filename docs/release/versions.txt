@@ -1,0 +1,46 @@
+# Source of the version line in README.md and docs/versions.md.
+# One block per version, newest first: "version date", one or two short sentences,
+# then the changes: "+" new, "~" changed, "!" fixed.
+# After a change run: python tools/make_version_line.py
+
+0.6.3 2026-12-26
+The window fits every display from 13 to 27 inches.
++ Window fits every display
+
+0.6.2 2026-12-26
+AI programs can look into videos and songs and measure them.
++ MCP server
+
+0.6.1 2026-12-23
+The wheel moves a running video by seconds, a paused one picture by picture.
++ Exact time in thousandths
+~ Wheel moves running videos
+~ Volume only over its slider
+
+0.6.0 2026-12-23
+Videos go on where you stopped, even days later.
++ Goes on where you stopped
++ One button sets everything back
+~ Fine steps with the wheel
+~ Wheel over the timeline keeps playing
+
+0.5.0 2026-12-23
+The moving picture of the music fills the window, with twenty looks.
++ Eight looks
++ Six measurements in 3D
++ Six futuristic looks
+~ Full screen with F or the button
+
+0.2.0 2026-12-23
+Zoom into the graphs of the analysis, with real detail.
++ Zoom in graphs over time
++ Colours for the spectrogram
++ Copy a file name
+
+0.1.0 2026-12-23
+The first release: a fast player for videos and music.
++ Picture by picture with the wheel
++ Folders as playlists
++ Spectrum and equalizer
++ Analysis of picture and sound
++ Subtitles

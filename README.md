@@ -21,4 +21,10 @@ A fast player for videos and music on Windows 11, written in Rust. It moves vide
 
 Get the installer from the [latest release](https://github.com/wikischwemler-ops/PlayCraft/releases/latest). PlayCraft uses the codecs of Windows, see [formats](docs/formats-and-performance.md).
 
+## Versions
+
+<a href="docs/versions.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/versions-dark.svg"><img src="docs/images/versions-light.svg" alt="Version line: the newest versions of PlayCraft with date and changes"></picture></a>
+
+[All versions](docs/versions.md)
+
 Mouse, keyboard, MCP and build: [manual](docs/manual.md). All functions: [features](docs/features.md). License: [MIT](LICENSE).
