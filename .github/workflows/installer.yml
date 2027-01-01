@@ -25,7 +25,10 @@ jobs:
         run: |
           $setup = Get-ChildItem target\installer\PlayCraft-Setup-*.exe | Select-Object -First 1
           $dir = "$env:RUNNER_TEMP\try"
-          $p = Start-Process -Wait -PassThru $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$dir"
+          # Not -Wait: it would also wait for the programs that the setup starts.
+          $p = Start-Process -PassThru $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$dir"
+          $null = $p.Handle
+          if (-not $p.WaitForExit(300000)) { throw 'setup does not end' }
           if ($p.ExitCode -ne 0) { throw "setup ended with $($p.ExitCode)" }
           if (-not (Test-Path "$dir\PlayCraft.exe")) { throw 'PlayCraft.exe is missing' }
           foreach ($exe in Get-ChildItem $dir\*.exe, target\installer\*-mcp.exe -ErrorAction SilentlyContinue) {
@@ -35,7 +38,10 @@ jobs:
             }
             "$($exe.Name) ok"
           }
-          Start-Process -Wait "$dir\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES'
+          Start-Sleep 5
+          Get-Process PlayCraft -ErrorAction SilentlyContinue | Stop-Process -Force
+          $u = Start-Process -PassThru "$dir\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES'
+          if (-not $u.WaitForExit(120000)) { throw 'removal does not end' }
       - uses: actions/upload-artifact@v4
         with:
           name: release
