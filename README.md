@@ -2,11 +2,11 @@
 
 A fast player for videos and music on Windows 11, written in Rust. It moves videos picture by picture with the mouse wheel, goes on where you stopped, shows music as moving pictures and measures sound and image.
 
-![PlayCraft: a folder playing, with the playlist on the right](docs/images/playing.png)
+![PlayCraft: a folder playing, with the playlist on the right](docs/images/window-playing.png)
 
-![PlayCraft: a song with its cover and the live spectrum](docs/images/music.png)
+![PlayCraft: a song with its cover and the live spectrum](docs/images/window-music.png)
 
-![PlayCraft: analysis of a song with spectrogram and loudness](docs/images/analysis-sound.png)
+![PlayCraft: analysis of a song with spectrogram and loudness](docs/images/window-analysis-sound.png)
 
 ## Key points
 
