@@ -5,6 +5,7 @@
 Every version, newest first. The version number opens its release. [Download the latest version](https://github.com/wikischwemler-ops/PlayCraft/releases/latest)
 
 <table>
+<tr><td align="right" valign="top" nowrap><b><a href="https://github.com/wikischwemler-ops/PlayCraft/releases/tag/v0.6.4">v0.6.4</a></b><br><sub>Jan 1, 2027</sub></td><td>Light by default, with seventeen colour themes to choose, among them Flow, which moves softly.<br><b>New:</b> Seventeen colour themes · Light, dark or like Windows<br><b>Changed:</b> Light is the default</td></tr>
 <tr><td align="right" valign="top" nowrap><b><a href="https://github.com/wikischwemler-ops/PlayCraft/releases/tag/v0.6.3">v0.6.3</a></b><br><sub>Dec 26, 2026</sub></td><td>The window fits every display from 13 to 27 inches.<br><b>New:</b> Window fits every display</td></tr>
 <tr><td align="right" valign="top" nowrap><b><a href="https://github.com/wikischwemler-ops/PlayCraft/releases/tag/v0.6.2">v0.6.2</a></b><br><sub>Dec 26, 2026</sub></td><td>AI programs can look into videos and songs and measure them.<br><b>New:</b> MCP server</td></tr>
 <tr><td align="right" valign="top" nowrap><b><a href="https://github.com/wikischwemler-ops/PlayCraft/releases/tag/v0.6.1">v0.6.1</a></b><br><sub>Dec 23, 2026</sub></td><td>The wheel moves a running video by seconds, a paused one picture by picture.<br><b>New:</b> Exact time in thousandths<br><b>Changed:</b> Wheel moves running videos · Volume only over its slider</td></tr>
