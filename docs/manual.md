@@ -4,37 +4,37 @@ Full manual. Short version: [README.md](../README.md)
 
 A fast player for videos and music on Windows 11, written in Rust.
 
-![A folder playing, with the playlist on the right](images/playing.png)
+![A folder playing, with the playlist on the right](images/window-playing.png)
 *A whole folder as a playlist: click a name to switch.*
 
-![A paused video, zoomed in](images/zoom.png)
+![A paused video, zoomed in](images/window-zoom.png)
 *Paused and zoomed in: the wheel moves the video picture by picture.*
 
-![A video going on where it was left](images/goes-on.png)
+![A video going on where it was left](images/window-goes-on.png)
 *Opened again days later, a video goes on where you stopped.*
 
-![Slow motion set with the speed slider](images/slow-motion.png)
+![Slow motion set with the speed slider](images/window-slow-motion.png)
 *The speed slider is always in view, from 0.1x to 4x.*
 
-![A song with its cover and the live spectrum](images/music.png)
+![A song with its cover and the live spectrum](images/window-music.png)
 *Music with a small round cover in the corner and the sound as mountains in 3D, which turn with the mouse.*
 
-![The same player in the dark mode](images/music-dark.png)
+![The same player in the dark mode](images/window-music-dark.png)
 *The dark mode.*
 
-![The window Appearance with light, dark, like Windows and six colour themes](images/appearance.png)
+![The window Appearance with light, dark, like Windows and six colour themes](images/window-appearance.png)
 *Light, dark or like Windows, in many colour themes.*
 
-![The equalizer with the spectrum above its sliders](images/equalizer.png)
+![The equalizer with the spectrum above its sliders](images/window-equalizer.png)
 *The equalizer: ten bands, each under the part of the sound it changes.*
 
-![A paused video with its measured values, histogram, waveform and vectorscope](images/analysis-picture.png)
+![A paused video with its measured values, histogram, waveform and vectorscope](images/window-analysis-picture.png)
 *Analysis of a picture: code values, histogram, waveform, vectorscope and the pixel under the mouse.*
 
-![A song with spectrogram and loudness over time](images/analysis-sound.png)
+![A song with spectrogram and loudness over time](images/window-analysis-sound.png)
 *Analysis of a song: spectrogram, loudness and peaks of the whole track.*
 
-![Four seconds of the song, zoomed in to single notes](images/analysis-zoom.png)
+![Four seconds of the song, zoomed in to single notes](images/window-analysis-zoom.png)
 *The wheel zooms in, and the part in view is measured again: single notes appear.*
 
 ## What it does
