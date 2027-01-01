@@ -2,9 +2,10 @@
 
 use crate::analysis::Analysis;
 use crate::music::Music;
+use crate::palette::Mode as Shade;
 use crate::platform::{self, Awake, MediaControls, Song};
 use crate::stats::Stats;
-use crate::theme::{self, icon_button, sized_button, slider, Icon};
+use crate::theme::{self, icon_button, sized_button, slider, stage, Icon};
 use crate::updater::{State as Update, Updater};
 use crate::video::Renderer;
 use crate::window_fit::{self, ScreenFit};
@@ -65,6 +66,7 @@ pub enum Dialog {
     Equalizer,
     Properties,
     Shortcuts,
+    Appearance,
     Update,
     About,
 }
@@ -147,10 +149,9 @@ pub struct App {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, files: Vec<PathBuf>) -> App {
         theme::install(&cc.egui_ctx);
-        cc.egui_ctx
-            .send_viewport_cmd(ViewportCommand::SetTheme(egui::SystemTheme::Dark));
         let cfg_path = Config::default_path();
         let cfg = Config::load(&cfg_path);
+        theme::choose(&cc.egui_ctx, Shade::from_id(&cfg.mode), &cfg.theme);
         let (tx, rx) = channel();
         let ctx = cc.egui_ctx.clone();
         let media =
@@ -496,7 +497,8 @@ impl App {
             .anchor(Align2::CENTER_TOP, Vec2::new(0.0, 14.0))
             .show(ctx, |ui| {
                 let frame = egui::Frame::NONE
-                    .fill(Color32::from_black_alpha(200))
+                    .fill(theme::bar())
+                    .stroke(Stroke::new(1.0_f32, theme::line()))
                     .corner_radius(6.0)
                     .inner_margin(egui::Margin::symmetric(12, 8));
                 frame.show(ui, |ui| {
@@ -1039,18 +1041,18 @@ impl App {
                 Align2::CENTER_CENTER,
                 "This video cannot be played",
                 theme::strong(18.0),
-                theme::TEXT,
+                stage::text(),
             );
             let g = p.layout(
                 e.clone(),
                 FontId::proportional(14.0),
-                theme::MUTED,
+                stage::muted(),
                 area.width() * 0.8,
             );
             p.galley(
                 area.center() + Vec2::new(-g.size().x / 2.0, 8.0),
                 g,
-                theme::MUTED,
+                stage::muted(),
             );
         }
         if zoomed {
@@ -1115,7 +1117,7 @@ impl App {
                 Align2::CENTER_CENTER,
                 t,
                 FontId::proportional(13.0),
-                theme::TEXT,
+                theme::text(),
             );
         };
         let small = self.mode == Mode::Mini;
@@ -1142,17 +1144,17 @@ impl App {
         let bar =
             |a: f32, b: f32| Rect::from_min_max(Pos2::new(a, y - half), Pos2::new(b, y + half));
         ui.painter()
-            .rect_filled(bar(track.left(), track.right()), 2.0, theme::LINE);
+            .rect_filled(bar(track.left(), track.right()), 2.0, theme::line());
         ui.painter()
-            .rect_filled(bar(track.left(), x), 2.0, theme::ACCENT);
+            .rect_filled(bar(track.left(), x), 2.0, theme::accent());
         ui.painter()
-            .circle_filled(Pos2::new(x, y), half + 4.0, theme::TEXT);
+            .circle_filled(Pos2::new(x, y), half + 4.0, theme::text());
         let at = |p: Pos2| ((p.x - track.left()) / track.width()).clamp(0.0, 1.0) as f64 * duration;
         if let Some(p) = resp.hover_pos() {
             let t = clock(at(p));
             let g = ui
                 .painter()
-                .layout_no_wrap(t, FontId::proportional(13.0), theme::TEXT);
+                .layout_no_wrap(t, FontId::proportional(13.0), theme::text());
             let b = Rect::from_center_size(
                 Pos2::new(p.x, r.top() - 14.0),
                 g.size() + Vec2::new(12.0, 6.0),
@@ -1160,8 +1162,8 @@ impl App {
             let top = ui
                 .ctx()
                 .layer_painter(egui::LayerId::new(egui::Order::Tooltip, resp.id));
-            top.rect_filled(b, 4.0, theme::RAISED);
-            top.galley(b.min + Vec2::new(6.0, 3.0), g, theme::TEXT);
+            top.rect_filled(b, 4.0, theme::raised());
+            top.galley(b.min + Vec2::new(6.0, 3.0), g, theme::text());
         }
         let left = egui::PointerButton::Primary;
         // while dragging the video stands still and follows the mouse
@@ -1246,9 +1248,9 @@ impl App {
         };
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
         let fill = if resp.hovered() {
-            theme::ACCENT.gamma_multiply(1.15)
+            theme::accent().gamma_multiply(1.15)
         } else {
-            theme::ACCENT
+            theme::accent()
         };
         u.painter().rect_filled(r.shrink(1.0), 13.0, fill);
         theme::paint(
@@ -1256,7 +1258,7 @@ impl App {
             if playing { Icon::Pause } else { Icon::Play },
             r.center(),
             24.0,
-            theme::DEEP,
+            theme::on_accent(),
         );
         if resp.on_hover_text(tip).clicked() {
             self.toggle();
@@ -1299,7 +1301,7 @@ impl App {
                 u.painter().circle_filled(
                     more.rect.right_top() + Vec2::new(-8.0, 9.0),
                     4.0,
-                    theme::DANGER,
+                    theme::danger(),
                 );
             }
             crate::panels::more_menu(self, u, &more);
@@ -1423,9 +1425,9 @@ impl App {
         let normal = (self.speed - 1.0).abs() < 1e-6;
         let b = egui::Button::new(
             egui::RichText::new(speed_text(self.speed)).color(if normal {
-                theme::MUTED
+                theme::muted()
             } else {
-                theme::ACCENT
+                theme::accent()
             }),
         )
         .frame(false);
@@ -1672,6 +1674,7 @@ impl eframe::App for App {
         }
         self.rest();
         let began = Instant::now();
+        theme::follow(ctx, Shade::from_id(&self.cfg.mode), &self.cfg.theme);
         self.background(ctx);
         self.keys(ctx);
         self.resume(ctx);
@@ -1686,7 +1689,7 @@ impl eframe::App for App {
             self.active_at = began;
         }
         let bar = egui::Frame::NONE
-            .fill(theme::BAR)
+            .fill(theme::bar())
             .inner_margin(egui::Margin::symmetric(12, 6));
         if self.home || self.engine.is_none() {
             crate::panels::home(self, ctx);
@@ -1717,7 +1720,7 @@ impl eframe::App for App {
                 egui::Area::new("overlay".into())
                     .fixed_pos(Pos2::new(screen.left(), screen.bottom() - OVERLAY))
                     .show(ctx, |ui| {
-                        bar.fill(theme::BAR.gamma_multiply(0.94)).show(ui, |ui| {
+                        bar.fill(theme::bar().gamma_multiply(0.94)).show(ui, |ui| {
                             ui.set_width(screen.width() - 24.0);
                             self.controls(ui);
                         });
@@ -1741,7 +1744,7 @@ impl eframe::App for App {
             p.rect_stroke(
                 r.shrink(16.0),
                 10.0,
-                Stroke::new(2.0_f32, theme::ACCENT),
+                Stroke::new(2.0_f32, stage::accent()),
                 egui::StrokeKind::Inside,
             );
             p.text(
@@ -1749,7 +1752,7 @@ impl eframe::App for App {
                 Align2::CENTER_CENTER,
                 "Drop videos, music or a folder to play",
                 theme::strong(20.0),
-                theme::TEXT,
+                stage::text(),
             );
         }
         let settled = self.engine.as_ref().is_none_or(Engine::is_settled);
@@ -1894,10 +1897,10 @@ pub fn wheel_turns(ctx: &egui::Context) -> Vec<(f32, egui::Modifiers)> {
 }
 
 fn badge(p: &egui::Painter, at: Pos2, align: Align2, text: &str) {
-    let g = p.layout_no_wrap(text.into(), FontId::proportional(14.0), theme::TEXT);
+    let g = p.layout_no_wrap(text.into(), FontId::proportional(14.0), stage::text());
     let r = align.anchor_size(at, g.size() + Vec2::new(20.0, 10.0));
     p.rect_filled(r, 6.0, Color32::from_black_alpha(190));
-    p.galley(r.min + Vec2::new(10.0, 5.0), g, theme::TEXT);
+    p.galley(r.min + Vec2::new(10.0, 5.0), g, stage::text());
 }
 
 pub fn speed_text(v: f64) -> String {

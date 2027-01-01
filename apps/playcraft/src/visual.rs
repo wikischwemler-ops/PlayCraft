@@ -2,7 +2,7 @@
 
 use crate::future::Future;
 use crate::science::Science;
-use crate::theme;
+use crate::theme::stage;
 use eframe::egui::{self, epaint, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2};
 use pc_core::colours::Colours;
 use pc_core::config::Look;
@@ -90,7 +90,7 @@ pub fn paint_bars(p: &egui::Painter, r: Rect, bars: &[f32], gap: f32) {
         p.rect_filled(
             b,
             2.0,
-            theme::LINE.lerp_to_gamma(theme::ACCENT, (0.25 + v).min(1.0)),
+            stage::line().lerp_to_gamma(stage::accent(), (0.25 + v).min(1.0)),
         );
     }
 }
@@ -111,15 +111,15 @@ pub fn thread(m: &mut epaint::Mesh, a: (Pos2, Color32), b: (Pos2, Color32)) {
 }
 
 pub fn word(p: &egui::Painter, at: Pos2, side: Align2, text: &str) -> Rect {
-    p.text(at, side, text, FontId::proportional(12.0), theme::MUTED)
+    p.text(at, side, text, FontId::proportional(12.0), stage::muted())
 }
 
 /// Dark to light for levels from 0 to 1.
 fn tint(t: f32) -> Color32 {
     if t < 0.65 {
-        theme::LINE.lerp_to_gamma(theme::ACCENT, t.max(0.0) / 0.65)
+        stage::line().lerp_to_gamma(stage::accent(), t.max(0.0) / 0.65)
     } else {
-        theme::ACCENT.lerp_to_gamma(LIGHT, ((t - 0.65) / 0.35).min(1.0))
+        stage::accent().lerp_to_gamma(LIGHT, ((t - 0.65) / 0.35).min(1.0))
     }
 }
 
@@ -410,7 +410,7 @@ impl Visual {
 
         // the head, longer than wide
         let ball = |s: f32, c: f32, a: f32, b: f32| see([a * c * 0.42, s * 0.56, b * c * 0.5]).0;
-        let skin = Stroke::new(0.9_f32, theme::MUTED.gamma_multiply(0.75));
+        let skin = Stroke::new(0.9_f32, stage::muted().gamma_multiply(0.75));
         for i in 1..8 {
             let (s, c) = (PI * (i as f32 / 8.0 - 0.5)).sin_cos();
             let ring = (0..=32).map(|j| (TAU * j as f32 / 32.0).sin_cos());
@@ -449,7 +449,7 @@ impl Visual {
         let whole = r.height().min(r.width()) * 0.5 - 16.0;
         let inner = whole * 0.42;
         for k in [0.42, 0.71, 1.0] {
-            p.circle_stroke(c, whole * k, Stroke::new(1.0_f32, theme::LINE));
+            p.circle_stroke(c, whole * k, Stroke::new(1.0_f32, stage::line()));
         }
         const N: usize = 120;
         let way: Vec<(Vec2, f32)> = (0..=N)
@@ -477,22 +477,22 @@ impl Visual {
         p.add(Shape::line(edge.collect(), Stroke::new(1.6_f32, tint(0.8))));
 
         let h = inner * 0.62;
-        let line = Stroke::new(1.4_f32, theme::MUTED);
+        let line = Stroke::new(1.4_f32, stage::muted());
         let nose = [(-0.2, -0.9), (0.0, -1.22), (0.2, -0.9)];
         let nose = nose.map(|(x, y)| c + Vec2::new(x, y) * h).to_vec();
-        p.add(Shape::convex_polygon(nose, theme::LINE, line));
+        p.add(Shape::convex_polygon(nose, stage::line(), line));
         for side in [-0.84, 0.84] {
             p.add(Shape::Ellipse(epaint::EllipseShape {
                 center: c + Vec2::new(side * h, 0.0),
                 radius: Vec2::new(0.15, 0.28) * h,
-                fill: theme::LINE,
+                fill: stage::line(),
                 stroke: line,
             }));
         }
         p.add(Shape::Ellipse(epaint::EllipseShape {
             center: c,
             radius: Vec2::new(0.8, 1.0) * h,
-            fill: theme::LINE,
+            fill: stage::line(),
             stroke: line,
         }));
         for (d, at, name) in [
@@ -515,7 +515,7 @@ impl Visual {
             (1.0, Align2::RIGHT_TOP, "Right"),
         ] {
             let x = egui::lerp(r.x_range(), k);
-            let c = theme::LINE.gamma_multiply(if k == 0.5 { 1.0 } else { 0.5 });
+            let c = stage::line().gamma_multiply(if k == 0.5 { 1.0 } else { 0.5 });
             p.vline(x, r.y_range(), Stroke::new(1.0_f32, c));
             word(p, Pos2::new(x, r.bottom() + 4.0), at, name);
         }
@@ -551,7 +551,7 @@ impl Visual {
         let big = (r.height() / 15.0).clamp(6.0, 14.0);
         for (at, v, age) in &self.traces {
             let left = 1.0 - age / TRACE;
-            let c = theme::ACCENT.gamma_multiply(0.16 * v * left);
+            let c = stage::accent().gamma_multiply(0.16 * v * left);
             p.circle_filled(place(*at), 2.0 + big * 1.5 * v * left, c);
         }
         for (at, v) in now.iter().filter(|n| n.1 > 0.02) {
@@ -598,7 +598,7 @@ impl Visual {
                     Pos2::new(x, r.center().y + k / top * high)
                 })
                 .collect();
-            let c = [theme::ACCENT, LIGHT, Color32::from_rgb(138, 125, 255)][j % 3];
+            let c = [stage::accent(), LIGHT, Color32::from_rgb(138, 125, 255)][j % 3];
             let wide: f32 = if j == 0 { 1.4 } else { 0.9 };
             p.add(Shape::line(
                 points.clone(),
@@ -743,12 +743,12 @@ impl Visual {
             let c = [net[i][j], net[i][j + 1], net[i + 1][j + 1], net[i + 1][j]];
             let base = m.vertices.len() as u32;
             for (q, _, v) in c {
-                m.colored_vertex(q, theme::DEEP.lerp_to_gamma(tone(v), (v * 1.1).min(0.8)));
+                m.colored_vertex(q, stage::deep().lerp_to_gamma(tone(v), (v * 1.1).min(0.8)));
             }
             m.add_triangle(base, base + 1, base + 2);
             m.add_triangle(base, base + 2, base + 3);
             for (a, b) in [(c[0], c[1]), (c[0], c[3])] {
-                let col = |v: f32| theme::LINE.lerp_to_gamma(tone((v + 0.18).min(1.0)), v.sqrt());
+                let col = |v: f32| stage::line().lerp_to_gamma(tone((v + 0.18).min(1.0)), v.sqrt());
                 thread(&mut m, (a.0, col(a.2)), (b.0, col(b.2)));
             }
         }
@@ -782,7 +782,7 @@ impl Visual {
                 } else if k < lit {
                     tint(0.4 + 0.5 * t)
                 } else {
-                    theme::LINE.gamma_multiply(0.35)
+                    stage::line().gamma_multiply(0.35)
                 };
                 let at = Vec2::new((i as f32 + 0.5) * step, -(k as f32 + 0.5) * step);
                 p.circle_filled(r.left_bottom() + at, step * 0.34, c);

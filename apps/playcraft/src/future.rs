@@ -1,7 +1,7 @@
 //! Futuristic looks of the music. They follow the sound softly, glide to a stop when
 //! it is paused and then stand still, so what they show can be read.
 
-use crate::theme;
+use crate::theme::stage;
 use crate::visual::{ease, word, LIGHT, PITCH};
 use eframe::egui::{self, epaint, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2};
 use pc_core::config::Look;
@@ -42,9 +42,9 @@ const DIM: Color32 = Color32::from_rgb(46, 80, 90);
 /// Low notes violet, middle ones green, high ones nearly white.
 fn tone(u: f32) -> Color32 {
     if u < 0.5 {
-        VIOLET.lerp_to_gamma(theme::ACCENT, u.max(0.0) * 2.0)
+        VIOLET.lerp_to_gamma(stage::accent(), u.max(0.0) * 2.0)
     } else {
-        theme::ACCENT.lerp_to_gamma(LIGHT, (u * 2.0 - 1.0).min(1.0))
+        stage::accent().lerp_to_gamma(LIGHT, (u * 2.0 - 1.0).min(1.0))
     }
 }
 
@@ -372,7 +372,7 @@ impl Future {
             (-1.35, c.y, 0.0),
             (1.35, c.y, 0.0),
         ] {
-            m.colored_vertex(Pos2::new(c.x + x * size, y), light(theme::ACCENT, much));
+            m.colored_vertex(Pos2::new(c.x + x * size, y), light(stage::accent(), much));
         }
         m.add_triangle(0, 1, 2);
         m.add_triangle(1, 2, 3);
@@ -381,7 +381,7 @@ impl Future {
             p.add(Shape::ellipse_stroke(
                 Pos2::new(c.x, foot),
                 Vec2::new(wide, wide * 0.2),
-                Stroke::new(1.0_f32, light(theme::ACCENT, 0.5 - 0.13 * i as f32)),
+                Stroke::new(1.0_f32, light(stage::accent(), 0.5 - 0.13 * i as f32)),
             ));
         }
         let (left, right) = (soften(&self.left, 2.0), soften(&self.right, 2.0));
@@ -432,16 +432,16 @@ impl Future {
         for i in 0..180 {
             let a = TAU * i as f32 / 180.0;
             let (long, c) = if i % 15 == 0 {
-                (0.04, theme::ACCENT)
+                (0.04, stage::accent())
             } else {
-                (0.018, theme::MUTED.gamma_multiply(0.4))
+                (0.018, stage::muted().gamma_multiply(0.4))
             };
             let ends = [plate.round(a, 1.0), plate.round(a, 1.0 - long)];
             p.line_segment(ends, line(1.0, c, 0.85));
         }
         for i in 0..3 {
             let a = self.time * 0.12 + TAU * i as f32 / 3.0;
-            plate.arc(p, 1.04, (a, a + 0.7), line(2.0, theme::ACCENT, 0.7));
+            plate.arc(p, 1.04, (a, a + 0.7), line(2.0, stage::accent(), 0.7));
         }
         for i in 0..4 {
             let a = TAU * i as f32 / 4.0 - self.time * 0.18;
@@ -471,18 +471,18 @@ impl Future {
         for (hz, name) in [(50.0, "50"), (200.0, "200"), (1e3, "1k"), (5e3, "5k")] {
             for side in [-1.0, 1.0] {
                 let q = plate.round(side * turn_of(place_of(hz)), 0.545);
-                label(p, q, name, small, theme::MUTED);
+                label(p, q, name, small, stage::muted());
             }
         }
         for (x, name) in [(-1.12, "L"), (1.12, "R")] {
             let q = plate.at(Vec2::new(x, 0.0));
-            label(p, q, name, small * 1.3, theme::TEXT);
+            label(p, q, name, small * 1.3, stage::text());
         }
         // the level from -36 to 0 dB
         let v = (1.0 + self.db / 36.0).clamp(0.0, 1.0);
         plate.arc(p, 0.34, (-2.2, 2.2), line(5.0, DIM, 1.0));
         if v > 0.0 {
-            let c = if v > 0.92 { WARM } else { theme::ACCENT };
+            let c = if v > 0.92 { WARM } else { stage::accent() };
             plate.arc(p, 0.34, (-2.2, -2.2 + 4.4 * v), line(5.0, c, 0.95));
         }
         let pulse = line(1.5, LIGHT, 0.12 + 0.6 * self.beat);
@@ -497,11 +497,11 @@ impl Future {
             (number(self.db, 1), "dBFS")
         };
         let down = |y: f32| plate.at(Vec2::new(0.0, y));
-        label(p, down(-0.03), &db, size * 0.15, theme::TEXT);
-        label(p, down(0.1), unit, small * 0.9, theme::MUTED);
+        label(p, down(-0.03), &db, size * 0.15, stage::text());
+        label(p, down(0.1), unit, small * 0.9, stage::muted());
         let c = self.correlation.map_or("\u{2013}".into(), |c| number(c, 2));
         let c = format!("corr. {c}");
-        label(p, down(0.5), &c, small * 0.95, theme::MUTED);
+        label(p, down(0.5), &c, small * 0.95, stage::muted());
     }
 
     /// Field lines from the left to the right channel, each swings with its pitch.
@@ -548,7 +548,7 @@ impl Future {
         }
         for (x, v, c) in [
             (-1.0, self.sides[0], VIOLET),
-            (1.0, self.sides[1], theme::ACCENT),
+            (1.0, self.sides[1], stage::accent()),
         ] {
             let q = plate.at(Vec2::new(x, 0.0));
             glow(&mut m, q, size * (0.25 + 0.4 * v), c, 0.6);
@@ -557,7 +557,7 @@ impl Future {
         p.add(m);
         for (x, name) in [(-1.24, "L"), (1.24, "R")] {
             let q = plate.at(Vec2::new(x, 0.0));
-            label(p, q, name, (size * 0.08).clamp(12.0, 26.0), theme::TEXT);
+            label(p, q, name, (size * 0.08).clamp(12.0, 26.0), stage::text());
         }
     }
 
@@ -729,7 +729,7 @@ impl Future {
                 &mut m,
                 r.min + at * r.size(),
                 2.4,
-                theme::ACCENT,
+                stage::accent(),
                 0.4 * much,
             );
         }
@@ -753,7 +753,7 @@ impl Future {
                     let o = 1.0 - t;
                     plate.at(a * (o * o) + mid * (2.0 * o * t) + b * (t * t))
                 };
-                let c = VIOLET.lerp_to_gamma(theme::ACCENT, v);
+                let c = VIOLET.lerp_to_gamma(stage::accent(), v);
                 for (wide, much) in [(8.0, 0.2), (1.7, 1.0)] {
                     let points = (0..=28).map(|k| (way(k as f32 / 28.0), light(c, much * v)));
                     ribbon(&mut m, &points.collect::<Vec<_>>(), wide);
@@ -769,7 +769,7 @@ impl Future {
                 &mut m,
                 q,
                 size * (0.05 + 0.17 * v),
-                theme::ACCENT,
+                stage::accent(),
                 0.25 + 0.6 * v,
             );
         }
@@ -777,10 +777,10 @@ impl Future {
         let small = (size * 0.09).clamp(12.0, 26.0);
         for (i, name) in harmony::NAMES.iter().enumerate() {
             let v = self.notes[i].clamp(0.0, 1.0);
-            let c = theme::ACCENT.lerp_to_gamma(LIGHT, v);
+            let c = stage::accent().lerp_to_gamma(LIGHT, v);
             let q = plate.at(place(i));
             p.circle_filled(q, size * (0.014 + 0.025 * v), light(c, 0.45 + 0.55 * v));
-            let c = theme::MUTED.lerp_to_gamma(LIGHT, v);
+            let c = stage::muted().lerp_to_gamma(LIGHT, v);
             label(p, plate.at(place(i) * (1.14 + 0.04 * v)), name, small, c);
         }
         let chord = self.chords.name.as_deref().unwrap_or("\u{2013}");

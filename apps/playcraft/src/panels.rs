@@ -1,6 +1,7 @@
 //! Start page, playlist, menus and dialogs.
 
 use crate::app::{App, Dialog};
+use crate::palette::{self, Mode};
 use crate::theme::{self, Icon};
 use crate::updater::{State as Update, VERSION};
 use crate::visual::{animate, paint_bars};
@@ -37,12 +38,12 @@ fn entry(ui: &mut Ui, text: &str, keys: &str, checked: bool) -> bool {
     let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 30.0), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, text));
     if resp.hovered() || resp.has_focus() {
-        ui.painter().rect_filled(r, 5.0, theme::HOVER);
+        ui.painter().rect_filled(r, 5.0, theme::hover());
     }
     let mut left = r.left_center() + Vec2::new(10.0, 0.0);
     if checked {
         ui.painter()
-            .circle_filled(left + Vec2::new(2.0, 0.0), 3.5, theme::ACCENT);
+            .circle_filled(left + Vec2::new(2.0, 0.0), 3.5, theme::accent());
     }
     left.x += 14.0;
     let clip = ui.painter().with_clip_rect(r.shrink(2.0));
@@ -51,14 +52,14 @@ fn entry(ui: &mut Ui, text: &str, keys: &str, checked: bool) -> bool {
         Align2::LEFT_CENTER,
         text,
         FontId::proportional(14.0),
-        theme::TEXT,
+        theme::text(),
     );
     ui.painter().text(
         r.right_center() - Vec2::new(10.0, 0.0),
         Align2::RIGHT_CENTER,
         keys,
         FontId::proportional(13.0),
-        theme::MUTED,
+        theme::muted(),
     );
     if resp.clicked() {
         ui.memory_mut(|m| m.close_popup());
@@ -113,6 +114,9 @@ pub fn more_menu(app: &mut App, ui: &Ui, button: &Response) {
             app.cfg.hardware = !app.cfg.hardware;
             app.note("Used from the next video on");
         }
+        if entry(ui, "Appearance...", "", false) {
+            app.dialog = Some(Dialog::Appearance);
+        }
         if entry(ui, "Check for updates at start", "", app.cfg.check_updates) {
             app.cfg.check_updates = !app.cfg.check_updates;
         }
@@ -141,10 +145,33 @@ pub fn more_menu(app: &mut App, ui: &Ui, button: &Response) {
     });
 }
 
+/// Light or dark, and the colour theme.
+fn appearance(app: &mut App, ui: &mut Ui) {
+    let (mut mode, mut at) = (Mode::from_id(&app.cfg.mode), palette::index(&app.cfg.theme));
+    let before = (mode, at);
+    for m in Mode::ALL {
+        let name = match m {
+            Mode::Light => "Light",
+            Mode::Dark => "Dark",
+            Mode::System => "Like Windows",
+        };
+        ui.radio_value(&mut mode, m, name);
+    }
+    ui.separator();
+    for (i, p) in palette::ALL.iter().enumerate() {
+        ui.radio_value(&mut at, i, p.name);
+    }
+    if before != (mode, at) {
+        app.cfg.mode = mode.id().into();
+        app.cfg.theme = palette::ALL[at].id.into();
+        theme::choose(ui.ctx(), mode, &app.cfg.theme);
+    }
+}
+
 pub fn subtitle_menu(app: &mut App, ui: &Ui, button: &Response) {
     let ctx = ui.ctx().clone();
     menu(ui, button, 280.0, |ui| {
-        ui.label(RichText::new("Subtitles").color(theme::MUTED).small());
+        ui.label(RichText::new("Subtitles").color(theme::muted()).small());
         if entry(ui, "Off", "", app.subtitle.is_none()) {
             app.load_subtitle(None);
         }
@@ -166,7 +193,7 @@ pub fn subtitle_menu(app: &mut App, ui: &Ui, button: &Response) {
             }
         });
         ui.separator();
-        ui.label(RichText::new("Sound track").color(theme::MUTED).small());
+        ui.label(RichText::new("Sound track").color(theme::muted()).small());
         let (tracks, current) = app.engine.as_ref().map(|e| e.tracks()).unwrap_or_default();
         if tracks.is_empty() {
             ui.label("    This video has no sound");
@@ -179,7 +206,7 @@ pub fn subtitle_menu(app: &mut App, ui: &Ui, button: &Response) {
             }
         }
         if let Some(m) = app.engine.as_ref().and_then(|e| e.sound_error()) {
-            ui.colored_label(theme::DANGER, m);
+            ui.colored_label(theme::danger(), m);
         }
     });
 }
@@ -190,13 +217,13 @@ pub fn playlist(app: &mut App, ctx: &egui::Context) {
         .width_range(200.0..=520.0)
         .frame(
             egui::Frame::NONE
-                .fill(theme::BAR)
+                .fill(theme::bar())
                 .inner_margin(egui::Margin::same(10)),
         )
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Playlist").font(theme::strong(16.0)));
-                ui.label(RichText::new(app.list.items().len().to_string()).color(theme::MUTED));
+                ui.label(RichText::new(app.list.items().len().to_string()).color(theme::muted()));
             });
             ui.horizontal(|ui| {
                 if ui.button("Play folder...").clicked() {
@@ -218,7 +245,7 @@ pub fn playlist(app: &mut App, ctx: &egui::Context) {
                     folders(app, ui, Kind::Video, 14.0);
                 });
             ui.add_space(6.0);
-            ui.label(RichText::new("Files").color(theme::MUTED));
+            ui.label(RichText::new("Files").color(theme::muted()));
             let current = app.list.current_index();
             let n = app.list.items().len();
             let mut play = None;
@@ -268,18 +295,18 @@ pub fn playlist(app: &mut App, ctx: &egui::Context) {
                         }
                         let hovered = resp.hovered() || c.hovered();
                         if now {
-                            ui.painter().rect_filled(r, 6.0, theme::DEEP);
+                            ui.painter().rect_filled(r, 6.0, theme::deep());
                         } else if hovered {
-                            ui.painter().rect_filled(r, 6.0, theme::RAISED);
+                            ui.painter().rect_filled(r, 6.0, theme::raised());
                         }
-                        let col = if now { theme::ACCENT } else { theme::TEXT };
+                        let col = if now { theme::accent() } else { theme::text() };
                         // the mark of the playing file makes room under the mouse
                         let (icon, size, tint) = if now && !hovered {
                             (Icon::Play, 12.0, col)
                         } else if c.hovered() {
-                            (Icon::Copy, 15.0, theme::ACCENT)
+                            (Icon::Copy, 15.0, theme::accent())
                         } else {
-                            (Icon::Copy, 15.0, theme::MUTED)
+                            (Icon::Copy, 15.0, theme::muted())
                         };
                         theme::paint(ui.painter(), icon, front.center(), size, tint);
                         let mut room = r.shrink2(Vec2::new(6.0, 0.0));
@@ -289,7 +316,7 @@ pub fn playlist(app: &mut App, ctx: &egui::Context) {
                                 Align2::RIGHT_CENTER,
                                 short_clock(length),
                                 FontId::proportional(13.0),
-                                theme::MUTED,
+                                theme::muted(),
                             );
                             room.max.x = t.left() - 8.0;
                         }
@@ -381,7 +408,7 @@ pub fn home(app: &mut App, ctx: &egui::Context) {
     egui::CentralPanel::default()
         .frame(
             egui::Frame::NONE
-                .fill(theme::BG)
+                .fill(theme::bg())
                 .inner_margin(egui::Margin::symmetric(40, 30)),
         )
         .show(ctx, |ui| {
@@ -399,7 +426,7 @@ pub fn home(app: &mut App, ctx: &egui::Context) {
                                 RichText::new(
                                     "Videos and music: open files or play a whole folder.",
                                 )
-                                .color(theme::MUTED),
+                                .color(theme::muted()),
                             );
                         });
                     });
@@ -408,9 +435,9 @@ pub fn home(app: &mut App, ctx: &egui::Context) {
                         let main = egui::Button::new(
                             RichText::new("Open files")
                                 .font(theme::strong(15.0))
-                                .color(theme::DEEP),
+                                .color(theme::on_accent()),
                         )
-                        .fill(theme::ACCENT)
+                        .fill(theme::accent())
                         .min_size(Vec2::new(150.0, 42.0));
                         if ui.add(main).on_hover_text("Ctrl+O").clicked() {
                             app.pick_files(ctx, false);
@@ -496,18 +523,18 @@ fn recent(ui: &mut Ui, icon: Icon, p: &Path, now: bool) -> Option<Pick> {
     let tip = format!("Remove {name} from this list, the files stay");
     del.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &tip));
     if now {
-        ui.painter().rect_filled(r, 6.0, theme::DEEP);
+        ui.painter().rect_filled(r, 6.0, theme::deep());
     } else if resp.hovered() || resp.has_focus() || del.hovered() {
-        ui.painter().rect_filled(r, 6.0, theme::RAISED);
+        ui.painter().rect_filled(r, 6.0, theme::raised());
     }
-    let col = if now { theme::ACCENT } else { theme::TEXT };
+    let col = if now { theme::accent() } else { theme::text() };
     let at = r.left_center() + Vec2::new(16.0, 0.0);
     theme::paint(
         ui.painter(),
         icon,
         at,
         17.0,
-        if now { col } else { theme::MUTED },
+        if now { col } else { theme::muted() },
     );
     let text = egui::Rect::from_min_max(r.min, cross.left_bottom());
     let clip = ui.painter().with_clip_rect(text);
@@ -525,15 +552,15 @@ fn recent(ui: &mut Ui, icon: Icon, p: &Path, now: bool) -> Option<Pick> {
             Align2::LEFT_CENTER,
             dir.display().to_string(),
             FontId::proportional(13.0),
-            theme::MUTED,
+            theme::muted(),
         );
     }
     let stroke = egui::Stroke::new(
         1.6_f32,
         if del.hovered() {
-            theme::DANGER
+            theme::danger()
         } else {
-            theme::MUTED
+            theme::muted()
         },
     );
     let (c, d) = (cross.center(), 4.0);
@@ -596,13 +623,13 @@ fn folders(app: &mut App, ui: &mut Ui, kind: Kind, size: f32) {
                 ui.label(if size > 15.0 {
                     t.font(theme::strong(size))
                 } else {
-                    t.color(theme::MUTED)
+                    t.color(theme::muted())
                 });
             });
         });
     });
     if list.is_empty() {
-        ui.label(RichText::new("None yet, add some with +").color(theme::MUTED));
+        ui.label(RichText::new("None yet, add some with +").color(theme::muted()));
     }
     let mut done = None;
     for p in &list {
@@ -637,6 +664,7 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
         Dialog::Equalizer => "Equalizer",
         Dialog::Properties => "Properties",
         Dialog::Shortcuts => "Keyboard and mouse",
+        Dialog::Appearance => "Appearance",
         Dialog::Update => "Update",
         Dialog::About => "About PlayCraft",
     };
@@ -651,6 +679,7 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
             Dialog::Equalizer => equalizer(app, ui),
             Dialog::Properties => properties(app, ui),
             Dialog::Shortcuts => shortcuts(ui),
+            Dialog::Appearance => appearance(app, ui),
             Dialog::Update => update(app, ui),
             Dialog::About => {
                 ui.horizontal(|ui| {
@@ -666,7 +695,7 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
                             RichText::new(
                                 "MIT License. Licences of the parts used: THIRD-PARTY-LICENSES.txt",
                             )
-                            .color(theme::MUTED),
+                            .color(theme::muted()),
                         );
                     });
                 });
@@ -679,7 +708,7 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
 
 fn equalizer(app: &mut App, ui: &mut Ui) {
     let v = ui.visuals_mut();
-    v.widgets.inactive.bg_fill = theme::LINE;
+    v.widgets.inactive.bg_fill = theme::line();
     v.slider_trailing_fill = true;
     let before = (app.cfg.equalizer_on, app.cfg.equalizer);
     ui.horizontal(|ui| {
@@ -723,7 +752,7 @@ fn equalizer(app: &mut App, ui: &mut Ui) {
                 } else {
                     hz.to_string()
                 };
-                ui.label(RichText::new(name).small().color(theme::MUTED));
+                ui.label(RichText::new(name).small().color(theme::muted()));
             });
         }
     });
@@ -750,7 +779,7 @@ fn table(ui: &mut Ui, id: &str, rows: &[(&str, String)]) {
         .spacing([24.0, 6.0])
         .show(ui, |ui| {
             for (k, v) in rows {
-                ui.label(RichText::new(*k).color(theme::MUTED));
+                ui.label(RichText::new(*k).color(theme::muted()));
                 ui.add(egui::Label::new(v).wrap_mode(egui::TextWrapMode::Extend));
                 ui.end_row();
             }
@@ -915,10 +944,11 @@ fn update(app: &App, ui: &mut Ui) {
             ui.label(format!("Version {} is available.", r.version));
             ui.label(
                 RichText::new("PlayCraft downloads the installer, checks it and closes.")
-                    .color(theme::MUTED),
+                    .color(theme::muted()),
             );
-            let b = egui::Button::new(RichText::new("Download and install").color(theme::DEEP))
-                .fill(theme::ACCENT);
+            let b =
+                egui::Button::new(RichText::new("Download and install").color(theme::on_accent()))
+                    .fill(theme::accent());
             if ui.add(b).clicked() {
                 app.updater.install(&ctx, r);
             }
@@ -930,7 +960,7 @@ fn update(app: &App, ui: &mut Ui) {
             });
         }
         Update::Failed(m) => {
-            ui.colored_label(theme::DANGER, m);
+            ui.colored_label(theme::danger(), m);
             if ui.button("Try again").clicked() {
                 app.updater.check(&ctx, false);
             }

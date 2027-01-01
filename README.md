@@ -14,6 +14,7 @@ A fast player for videos and music on Windows 11, written in Rust. It moves vide
 - Whole folders as playlists for videos and music
 - Many looks for music, live spectrum and a ten-band equalizer
 - Analysis of picture and sound with export as CSV
+- Six colour themes, each light and dark
 - Subtitles, sound tracks, mini player and media keys
 
 ## Install

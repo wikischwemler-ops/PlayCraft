@@ -2,7 +2,7 @@
 //! they can be watched, and stand still while the music is paused.
 //! What each value means is written down in docs/analysis.md.
 
-use crate::theme;
+use crate::theme::{self, stage};
 use crate::visual::{thread, word, Knot, LIGHT};
 use eframe::egui::{self, epaint, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2};
 use pc_core::colours::Colours;
@@ -128,14 +128,14 @@ impl Eye {
     ) {
         let q = self.at(v);
         let away = (q - self.middle).normalized();
-        let g = p.layout_no_wrap(text.into(), FontId::proportional(12.0), theme::MUTED);
+        let g = p.layout_no_wrap(text.into(), FontId::proportional(12.0), stage::muted());
         for i in 0..if must { 6 } else { 1 } {
             let at = Rect::from_center_size(q + away * (far + i as f32 * 8.0), g.size());
             if !taken
                 .iter()
                 .any(|t| t.intersects(at.expand2(Vec2::new(3.0, -2.0))))
             {
-                p.galley(at.min, g, theme::MUTED);
+                p.galley(at.min, g, stage::muted());
                 taken.push(at);
                 return;
             }
@@ -147,7 +147,7 @@ impl Eye {
     fn axes(&self, p: &egui::Painter, marks: [&[(f32, &str)]; 3], names: [&str; 3]) {
         let [x, y, z] = self.half;
         let (nx, nz) = self.near();
-        let thin = Stroke::new(1.0_f32, theme::MUTED.gamma_multiply(0.3));
+        let thin = Stroke::new(1.0_f32, stage::muted().gamma_multiply(0.3));
         let line = |a: [f32; 3], b: [f32; 3]| p.line_segment([self.at(a), self.at(b)], thin);
         for (m, _) in marks[0] {
             line([m * x, -y, -z], [m * x, -y, z]);
@@ -221,8 +221,8 @@ fn surface(
         let [r, g, b] = colours.at(v);
         Color32::from_rgb(r, g, b)
     };
-    let fill = |v: f32| theme::DEEP.lerp_to_gamma(tone(v), (v * 1.4).min(0.85));
-    let edge = |v: f32| theme::LINE.lerp_to_gamma(tone((v + 0.2).min(1.0)), v.sqrt());
+    let fill = |v: f32| stage::deep().lerp_to_gamma(tone(v), (v * 1.4).min(0.85));
+    let edge = |v: f32| stage::line().lerp_to_gamma(tone((v + 0.2).min(1.0)), v.sqrt());
     let mut m = epaint::Mesh::default();
     let mut under = None;
     for i in rows {
@@ -765,7 +765,7 @@ impl Science {
             let up = note / (NOTES - 1) as f32 * 2.0 - 1.0;
             [s * x * far, up * y, c * x * far]
         };
-        let thin = Stroke::new(1.0_f32, theme::MUTED.gamma_multiply(0.3));
+        let thin = Stroke::new(1.0_f32, stage::muted().gamma_multiply(0.3));
         for (i, name) in NAMES.iter().enumerate() {
             // the same note of every octave stands on one line
             let foot = place(i as f32, 1.0);
@@ -782,7 +782,7 @@ impl Science {
             p,
             (0..=(NOTES - 1) * 4).map(|i| {
                 let (q, near) = eye.see(place(i as f32 / 4.0, 1.0));
-                (q, theme::MUTED.gamma_multiply(0.45 + 0.35 * near))
+                (q, stage::muted().gamma_multiply(0.45 + 0.35 * near))
             }),
         );
         for octave in 0..NOTES / 12 {
@@ -799,14 +799,14 @@ impl Science {
         for (i, q, _) in &points {
             let v = tones[*i].map_or(0.0, |t| (1.0 - t.db / BOTTOM).clamp(0.0, 1.0));
             if v == 0.0 {
-                p.circle_filled(*q, 1.6, theme::MUTED.gamma_multiply(0.7));
+                p.circle_filled(*q, 1.6, stage::muted().gamma_multiply(0.7));
                 continue;
             }
-            let c = theme::ACCENT.lerp_to_gamma(LIGHT, v * v);
+            let c = stage::accent().lerp_to_gamma(LIGHT, v * v);
             let up = place(*i as f32, 1.0)[1];
-            let spoke = Stroke::new(1.2_f32, theme::ACCENT.gamma_multiply(0.6 * v));
+            let spoke = Stroke::new(1.2_f32, stage::accent().gamma_multiply(0.6 * v));
             p.line_segment([eye.at([0.0, up, 0.0]), *q], spoke);
-            p.circle_filled(*q, 3.0 + 11.0 * v, theme::ACCENT.gamma_multiply(0.22));
+            p.circle_filled(*q, 3.0 + 11.0 * v, stage::accent().gamma_multiply(0.22));
             p.circle_filled(*q, 1.6 + 6.5 * v, c);
         }
 
@@ -861,7 +861,7 @@ impl Science {
                 .enumerate()
                 .map(|(i, (q, near)): (_, &(Pos2, f32))| {
                     let new = i as f32 / last;
-                    let c = theme::ACCENT.lerp_to_gamma(LIGHT, new * new);
+                    let c = stage::accent().lerp_to_gamma(LIGHT, new * new);
                     let near = (1.0 + 0.25 * near).min(1.2);
                     (
                         *q,
@@ -901,7 +901,7 @@ impl Science {
         let (_, nz) = eye.near();
         p.line_segment(
             [eye.at([-x, 0.0, 0.0]), eye.at([x, 0.0, 0.0])],
-            Stroke::new(1.0_f32, theme::MUTED.gamma_multiply(0.6)),
+            Stroke::new(1.0_f32, stage::muted().gamma_multiply(0.6)),
         );
         let mut points: Vec<(Pos2, f32)> = Vec::new();
         for (a, seen, from) in &all {
@@ -912,14 +912,14 @@ impl Science {
                 (eye.at([along(i), up, deep]), c.gamma_multiply(faint(i)))
             };
             // the wave itself as a shadow on the wall behind
-            let grey = theme::MUTED.gamma_multiply(0.55);
+            let grey = stage::muted().gamma_multiply(0.55);
             curve(p, (0..=n / STEP).map(|i| shade(i, at(i)[0] * k, -nz, grey)));
             points = (0..=n / STEP)
                 .map(|i| eye.see([along(i), at(i)[0] * k, at(i)[1] * k]))
                 .collect();
             let line = points.iter().enumerate().map(|(i, (q, near))| {
                 let v = size(at(i)) / a.scale;
-                let c = theme::ACCENT.lerp_to_gamma(LIGHT, v * v);
+                let c = stage::accent().lerp_to_gamma(LIGHT, v * v);
                 let near = (0.65 + 0.35 * near / z).clamp(0.3, 1.0);
                 (*q, c.gamma_multiply(near * faint(i)))
             });
@@ -970,7 +970,7 @@ impl Science {
             (-1.0, "0"),
         ];
         eye.axes(p, [&[(0.0, "")], &[(0.0, "")], &time], ["", "", "ms"]);
-        let thin = Stroke::new(1.0_f32, theme::MUTED.gamma_multiply(0.6));
+        let thin = Stroke::new(1.0_f32, stage::muted().gamma_multiply(0.6));
         let mut names = Vec::new();
         for deep in [-z, z] {
             for (v, name) in [([1.0, 0.0], "L"), ([0.0, 1.0], "R")] {
@@ -990,7 +990,7 @@ impl Science {
             let last = points.len() as f32;
             let line = points.iter().enumerate().map(|(i, (q, _))| {
                 let new = i as f32 / last;
-                let c = theme::ACCENT.lerp_to_gamma(LIGHT, new * new);
+                let c = stage::accent().lerp_to_gamma(LIGHT, new * new);
                 (*q, c.gamma_multiply(ends(new) * (0.45 + 0.5 * new) * seen))
             });
             curve(p, line);
@@ -1002,7 +1002,7 @@ impl Science {
                 Align2::CENTER_CENTER,
                 name,
                 theme::strong(13.0),
-                theme::TEXT,
+                stage::text(),
             );
         }
         let scale = now.scale;
@@ -1031,11 +1031,11 @@ fn mark(p: &egui::Painter, q: Pos2) {
 
 /// The measured values on a dark ground, in the upper left or right corner of `r`.
 pub fn paint_text(p: &egui::Painter, r: Rect, right: bool, name: &str, text: &str) {
-    let title = p.layout_no_wrap(name.into(), theme::strong(13.0), theme::TEXT);
+    let title = p.layout_no_wrap(name.into(), theme::strong(13.0), stage::text());
     let g = p.layout(
         text.into(),
         FontId::proportional(13.0),
-        theme::TEXT,
+        stage::text(),
         (r.width() - 16.0).max(80.0),
     );
     let size = Vec2::new(
@@ -1052,9 +1052,9 @@ pub fn paint_text(p: &egui::Painter, r: Rect, right: bool, name: &str, text: &st
     p.add(Shape::rect_filled(
         ground,
         6.0,
-        theme::BG.gamma_multiply(0.75),
+        stage::bg().gamma_multiply(0.75),
     ));
     let below = at + Vec2::new(0.0, title.size().y + 2.0);
-    p.galley(at, title, theme::TEXT);
-    p.galley(below, g, theme::TEXT);
+    p.galley(at, title, stage::text());
+    p.galley(below, g, stage::text());
 }

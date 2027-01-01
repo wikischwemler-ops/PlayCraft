@@ -2,7 +2,7 @@
 //! as a table.
 
 use crate::app::{wheel_turns, App, Mode};
-use crate::theme;
+use crate::theme::{self, stage};
 use eframe::egui::{
     self, Align2, Color32, ColorImage, FontId, Pos2, Rect, RichText, Sense, Stroke, TextureHandle,
     Ui, Vec2,
@@ -177,9 +177,9 @@ impl Analysis {
 fn shade(t: f32) -> Color32 {
     const LIGHT: Color32 = Color32::from_rgb(240, 255, 251);
     if t < 0.65 {
-        PLOT.lerp_to_gamma(theme::ACCENT, t / 0.65)
+        PLOT.lerp_to_gamma(stage::accent(), t / 0.65)
     } else {
-        theme::ACCENT.lerp_to_gamma(LIGHT, (t - 0.65) / 0.35)
+        stage::accent().lerp_to_gamma(LIGHT, (t - 0.65) / 0.35)
     }
 }
 
@@ -329,7 +329,7 @@ fn colour_scale(p: &egui::Painter, r: Rect, c: Colours) {
             Align2::LEFT_CENTER,
             format!("{db:.0}"),
             FontId::proportional(12.0),
-            theme::MUTED,
+            theme::muted(),
         );
     }
     p.text(
@@ -337,7 +337,7 @@ fn colour_scale(p: &egui::Painter, r: Rect, c: Colours) {
         Align2::LEFT_TOP,
         "dBFS",
         FontId::proportional(12.0),
-        theme::MUTED,
+        theme::muted(),
     );
 }
 
@@ -359,7 +359,7 @@ impl Axes {
             Align2::LEFT_TOP,
             title,
             FontId::proportional(13.0),
-            theme::TEXT,
+            theme::text(),
         );
         let r = Rect::from_min_max(
             all.min + Vec2::new(LEFT, 19.0),
@@ -453,7 +453,7 @@ impl Axes {
             Align2::RIGHT_CENTER,
             label,
             FontId::proportional(12.0),
-            theme::MUTED,
+            theme::muted(),
         );
     }
 
@@ -465,11 +465,11 @@ impl Axes {
         if line {
             p.vline(at, self.r.y_range(), Stroke::new(1.0_f32, GRID));
         }
-        let g = p.layout_no_wrap(label.into(), FontId::proportional(12.0), theme::MUTED);
+        let g = p.layout_no_wrap(label.into(), FontId::proportional(12.0), theme::muted());
         // the outer labels stay inside
         let left =
             (at - g.size().x / 2.0).clamp(self.r.left() - LEFT, self.r.right() + 6.0 - g.size().x);
-        p.galley(Pos2::new(left, self.r.bottom() + 3.0), g, theme::MUTED);
+        p.galley(Pos2::new(left, self.r.bottom() + 3.0), g, theme::muted());
     }
 
     fn times(&self, p: &egui::Painter, line: bool) {
@@ -530,7 +530,7 @@ impl Axes {
 
     /// One line; with more values than pixels it covers all of them.
     fn line(&self, p: &egui::Painter, values: impl Iterator<Item = (f64, f64)>) {
-        let stroke = Stroke::new(1.5_f32, theme::ACCENT);
+        let stroke = Stroke::new(1.5_f32, stage::accent());
         let p = p.with_clip_rect(self.r);
         let mut points: Vec<Pos2> = Vec::new();
         let mut now: Option<(i32, f32, f32)> = None;
@@ -583,7 +583,7 @@ impl Axes {
         let at = self.py(y);
         p.extend(egui::Shape::dashed_line(
             &[Pos2::new(self.r.left(), at), Pos2::new(self.r.right(), at)],
-            Stroke::new(1.5_f32, theme::MUTED),
+            Stroke::new(1.5_f32, stage::muted()),
             6.0,
             4.0,
         ));
@@ -607,7 +607,7 @@ impl Axes {
         p.vline(
             self.px(t),
             self.r.y_range(),
-            Stroke::new(1.5_f32, theme::TEXT),
+            Stroke::new(1.5_f32, stage::text()),
         );
     }
 
@@ -626,7 +626,7 @@ impl Axes {
     ) -> Option<f64> {
         let at = resp.hover_pos()?;
         let p = ui.painter();
-        let thin = Stroke::new(1.0_f32, theme::MUTED);
+        let thin = Stroke::new(1.0_f32, stage::muted());
         p.vline(at.x, self.r.y_range(), thin);
         let x = self.at(at.x);
         let t = text(x, self.up(at.y));
@@ -648,10 +648,10 @@ impl Axes {
 
 /// Text on a plate, readable over every graph.
 fn tag(p: &egui::Painter, at: Pos2, align: Align2, text: &str) {
-    let g = p.layout_no_wrap(text.into(), FontId::proportional(13.0), theme::TEXT);
+    let g = p.layout_no_wrap(text.into(), FontId::proportional(13.0), stage::text());
     let r = align.anchor_size(at, g.size() + Vec2::new(10.0, 4.0));
-    p.rect_filled(r, 4.0, theme::BG.gamma_multiply(0.88));
-    p.galley(r.min + Vec2::new(5.0, 2.0), g, theme::TEXT);
+    p.rect_filled(r, 4.0, stage::bg().gamma_multiply(0.88));
+    p.galley(r.min + Vec2::new(5.0, 2.0), g, stage::text());
 }
 
 fn image(p: &egui::Painter, t: &TextureHandle, r: Rect) {
@@ -702,7 +702,7 @@ fn numbers(ui: &mut Ui, rows: &[(&str, String, &str)]) {
                 .spacing(Vec2::new(12.0, 3.0))
                 .show(ui, |ui| {
                     for (name, value, tip) in rows {
-                        let l = ui.label(RichText::new(*name).size(13.0).color(theme::MUTED));
+                        let l = ui.label(RichText::new(*name).size(13.0).color(theme::muted()));
                         ui.label(RichText::new(value).size(13.0));
                         if !tip.is_empty() {
                             l.on_hover_text(*tip);
@@ -881,7 +881,7 @@ impl App {
             .height_range(LEAST..=most)
             .frame(
                 egui::Frame::NONE
-                    .fill(theme::BAR)
+                    .fill(theme::bar())
                     .inner_margin(egui::Margin::symmetric(12, 8)),
             )
             .show(ctx, |ui| {
@@ -938,11 +938,11 @@ impl App {
             for (t, name, tip) in &tabs[if song { 2 } else { 0 }..] {
                 let on = self.analysis.tab == *t;
                 let b = egui::Button::new(RichText::new(*name).color(if on {
-                    theme::ACCENT
+                    theme::accent()
                 } else {
-                    theme::TEXT
+                    theme::text()
                 }))
-                .fill(if on { theme::DEEP } else { theme::BAR });
+                .fill(if on { theme::deep() } else { theme::bar() });
                 if ui.add(b).on_hover_text(*tip).clicked() {
                     self.analysis.tab = *t;
                 }
@@ -1179,7 +1179,7 @@ impl App {
                 let y = a.py(f64::from(c).sqrt()).min(a.r.bottom() - 1.0);
                 mesh.add_colored_rect(
                     Rect::from_min_max(Pos2::new(l, y), Pos2::new(l + 1.0, a.r.bottom())),
-                    theme::ACCENT,
+                    stage::accent(),
                 );
             }
         }
@@ -1257,13 +1257,13 @@ impl App {
             let y = kr * r + (1.0 - kr - kb) * g + kb * b;
             let place = |c: f64| 128.0 * unit + 0.75 * reach * c;
             let at = Pos2::new(a.px(place((b - y) / m4[3])), a.py(place((r - y) / m4[0])));
-            p.circle_stroke(at, 4.0, Stroke::new(1.0_f32, theme::MUTED));
+            p.circle_stroke(at, 4.0, Stroke::new(1.0_f32, stage::muted()));
             p.text(
                 at + Vec2::new(7.0, 0.0),
                 Align2::LEFT_CENTER,
                 name,
                 FontId::proportional(12.0),
-                theme::TEXT,
+                stage::text(),
             );
         }
         a.hover(ui, "vectors", |x, y| format!("Cb {x:.0}, Cr {y:.0}"));

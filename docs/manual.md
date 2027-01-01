@@ -19,6 +19,11 @@ A fast player for videos and music on Windows 11, written in Rust.
 ![A song with its cover and the live spectrum](images/music.png)
 *Music with a small round cover in the corner and the sound as mountains in 3D, which turn with the mouse.*
 
+![The same player in the dark mode](images/music-dark.png)
+*The dark mode.*
+
+![The window Appearance with light, dark, like Windows and six colour themes](images/appearance.png)
+*Light, dark or like Windows, in six colour themes.*
 
 ![The equalizer with the spectrum above its sliders](images/equalizer.png)
 *The equalizer: ten bands, each under the part of the sound it changes.*
@@ -46,6 +51,7 @@ A fast player for videos and music on Windows 11, written in Rust.
 - **Six measurements of the music in 3D**: waterfall spectrum, pitch helix, stereo field, phase space, analytic signal and stereo trace, with axes in Hz, dB and seconds. The mouse reads values, Ctrl + wheel zooms, and while paused the picture stands still. What each value means: [docs/analysis.md](analysis.md#measurements-in-3d-while-the-music-plays).
 - **Live spectrum (FFT) and equalizer** with ten bands and presets. The spectrum shows the sound after the equalizer, so you see what a slider does.
 - **Analysis** of videos and music with calibrated values, graphs and export as CSV: histogram, waveform, vectorscope, sharpness, change between pictures, real picture rate; frequencies in dBFS, spectrogram, loudness after ITU-R BS.1770 / EBU R 128, true peak, correlation. Graphs over time can be zoomed down to a fifth of a second. See [docs/analysis.md](analysis.md).
+- **Light and dark in six colour themes**: Graphite, Instrument, Steel blue, Windows 11, Monochrome, Petrol, under ... > Appearance. PlayCraft starts light. The picture, the looks of the music and the graphs always stay on a dark ground.
 - Subtitles (.srt, .vtt), sound tracks, shuffle, repeat, full screen, mini player, rotate, media keys.
 - The window opens completely visible on displays from 13 to 27 inch, its content scales in proportion, and it comes back into view after a display change.
 - Looks for new versions on GitHub and installs them after a click.
