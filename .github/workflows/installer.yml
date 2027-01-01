@@ -15,7 +15,7 @@ jobs:
       RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-gnu
     steps:
       - uses: actions/checkout@v4
-      - run: pip install pillow
+      - run: pip install pillow numpy
       - name: Inno Setup
         run: if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
       - run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --force-non-host
