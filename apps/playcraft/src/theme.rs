@@ -124,6 +124,7 @@ fn apply(ctx: &egui::Context) {
     v.window_fill = rgb(palette::surface());
     v.extreme_bg_color = rgb(palette::input());
     v.override_text_color = Some(text());
+    v.hyperlink_color = accent();
     v.selection.bg_fill = accent().gamma_multiply(0.35);
     v.selection.stroke = Stroke::new(1.0_f32, accent());
     v.window_corner_radius = CornerRadius::same(10);
@@ -455,4 +456,37 @@ pub fn slider(
         .flatten()
         .map(|p| ((p.x - track.left()) / track.width()).clamp(0.0, 1.0));
     (resp.on_hover_cursor(CursorIcon::PointingHand), v)
+}
+
+/// An entry of the menu "Design", drawn the same in all tools: a ring, with a dot when chosen.
+pub fn design_mark(ui: &mut egui::Ui, on: bool, name: &str) -> egui::Response {
+    ui.scope(|ui| {
+        let ring = egui::Stroke::new(1.2_f32, ui.visuals().text_color().gamma_multiply(0.65));
+        let dot = ui.visuals().hyperlink_color;
+        let w = &mut ui.visuals_mut().widgets;
+        for s in [&mut w.noninteractive, &mut w.inactive, &mut w.hovered, &mut w.active] {
+            s.bg_fill = egui::Color32::TRANSPARENT;
+            s.bg_stroke = ring;
+        }
+        let r = ui.radio(on, name);
+        if on {
+            let size = ui.spacing().icon_width;
+            let middle = egui::pos2(r.rect.left() + size / 2.0, r.rect.center().y);
+            ui.painter().circle_filled(middle, size / 4.0, dot);
+        }
+        r
+    })
+    .inner
+}
+
+/// The last entry of the menu "Design", plain like the others.
+pub fn design_next(ui: &mut egui::Ui, name: &str) -> egui::Response {
+    ui.scope(|ui| {
+        let s = &mut ui.visuals_mut().widgets.inactive;
+        s.weak_bg_fill = egui::Color32::TRANSPARENT;
+        s.bg_stroke = egui::Stroke::NONE;
+        let wide = egui::vec2(ui.available_width(), 0.0);
+        ui.add(egui::Button::new(name).shortcut_text("F12").min_size(wide))
+    })
+    .inner
 }

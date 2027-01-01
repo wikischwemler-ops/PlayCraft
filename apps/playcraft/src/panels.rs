@@ -14,6 +14,16 @@ use std::path::{Path, PathBuf};
 
 /// Opens above its button and closes with a click outside, or on an entry.
 fn menu(ui: &Ui, button: &Response, width: f32, body: impl FnOnce(&mut Ui)) {
+    menu_at(ui, button, width, egui::AboveOrBelow::Above, body);
+}
+
+fn menu_at(
+    ui: &Ui,
+    button: &Response,
+    width: f32,
+    side: egui::AboveOrBelow,
+    body: impl FnOnce(&mut Ui),
+) {
     let id = button.id.with("menu");
     if button.clicked() {
         ui.memory_mut(|m| m.toggle_popup(id));
@@ -22,7 +32,7 @@ fn menu(ui: &Ui, button: &Response, width: f32, body: impl FnOnce(&mut Ui)) {
         ui,
         id,
         button,
-        egui::AboveOrBelow::Above,
+        side,
         popup::PopupCloseBehavior::CloseOnClickOutside,
         |ui| {
             ui.set_min_width(width);
@@ -67,7 +77,7 @@ fn entry(ui: &mut Ui, text: &str, keys: &str, checked: bool) -> bool {
     resp.clicked()
 }
 
-pub fn more_menu(app: &mut App, ui: &Ui, button: &Response) {
+pub fn more_menu(app: &mut App, ui: &Ui, button: &Response, with_design: bool) {
     let ctx = ui.ctx().clone();
     menu(ui, button, 290.0, |ui| {
         if let Update::Available(r) = app.updater.state() {
@@ -114,8 +124,8 @@ pub fn more_menu(app: &mut App, ui: &Ui, button: &Response) {
             app.cfg.hardware = !app.cfg.hardware;
             app.note("Used from the next video on");
         }
-        if entry(ui, "Appearance...", "", false) {
-            app.dialog = Some(Dialog::Appearance);
+        if with_design && entry(ui, "Design...", "", false) {
+            app.dialog = Some(Dialog::Design);
         }
         if entry(ui, "Check for updates at start", "", app.cfg.check_updates) {
             app.cfg.check_updates = !app.cfg.check_updates;
@@ -145,34 +155,63 @@ pub fn more_menu(app: &mut App, ui: &Ui, button: &Response) {
     });
 }
 
-/// Light or dark, and the colour theme.
-fn appearance(app: &mut App, ui: &mut Ui) {
+/// The menu of the button "Design"; it stays open, the window behind it shows the choice.
+pub fn design_menu(app: &mut App, ui: &Ui, button: &Response, side: egui::AboveOrBelow) {
+    let button = button
+        .clone()
+        .on_hover_text("Light or dark and the colours (F12: next design)");
+    menu_at(ui, &button, 300.0, side, |ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        design(app, ui);
+    });
+}
+
+/// F12: the next design, shown at once.
+pub fn next_design(app: &mut App, ctx: &egui::Context) {
+    let p = &palette::ALL[(palette::index(&app.cfg.theme) + 1) % palette::ALL.len()];
+    app.cfg.theme = p.id.into();
+    theme::choose(ctx, Mode::from_id(&app.cfg.mode), &app.cfg.theme);
+    app.note(format!("Design: {}", p.name));
+}
+
+/// Light or dark, and the colours.
+fn design(app: &mut App, ui: &mut Ui) {
     let (mut mode, mut at) = (Mode::from_id(&app.cfg.mode), palette::index(&app.cfg.theme));
     let before = (mode, at);
-    for m in Mode::ALL {
-        let name = match m {
-            Mode::Light => "Light",
-            Mode::Dark => "Dark",
-            Mode::System => "Like Windows",
-        };
-        ui.radio_value(&mut mode, m, name);
-    }
+    ui.horizontal(|ui| {
+        for m in Mode::ALL {
+            let name = match m {
+                Mode::Light => "Light",
+                Mode::Dark => "Dark",
+                Mode::System => "Like Windows",
+            };
+            if theme::design_mark(ui, mode == m, name).clicked() {
+                mode = m;
+            }
+        }
+    });
     ui.separator();
     // Two columns, so that the window stays lower than a small one.
     let half = palette::ALL.len().div_ceil(2);
-    egui::Grid::new("colours")
+    egui::Grid::new("designs")
         .num_columns(2)
         .spacing([18.0, 4.0])
         .show(ui, |ui| {
             for i in 0..half {
                 for i in [i, i + half] {
                     if let Some(p) = palette::ALL.get(i) {
-                        ui.radio_value(&mut at, i, p.name);
+                        if theme::design_mark(ui, at == i, p.name).clicked() {
+                            at = i;
+                        }
                     }
                 }
                 ui.end_row();
             }
         });
+    ui.separator();
+    if theme::design_next(ui, "Next design").clicked() {
+        at = (at + 1) % palette::ALL.len();
+    }
     if before != (mode, at) {
         app.cfg.mode = mode.id().into();
         app.cfg.theme = palette::ALL[at].id.into();
@@ -441,6 +480,11 @@ pub fn home(app: &mut App, ctx: &egui::Context) {
                                 .color(theme::muted()),
                             );
                         });
+                        let right = egui::Layout::right_to_left(egui::Align::TOP);
+                        ui.with_layout(right, |ui| {
+                            let b = ui.button("Design");
+                            design_menu(app, ui, &b, egui::AboveOrBelow::Below);
+                        });
                     });
                     ui.add_space(20.0);
                     ui.horizontal(|ui| {
@@ -676,7 +720,7 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
         Dialog::Equalizer => "Equalizer",
         Dialog::Properties => "Properties",
         Dialog::Shortcuts => "Keyboard and mouse",
-        Dialog::Appearance => "Appearance",
+        Dialog::Design => "Design",
         Dialog::Update => "Update",
         Dialog::About => "About PlayCraft",
     };
@@ -694,7 +738,7 @@ pub fn dialogs(app: &mut App, ctx: &egui::Context) {
                 Dialog::Equalizer => equalizer(app, ui),
                 Dialog::Properties => properties(app, ui),
                 Dialog::Shortcuts => shortcuts(ui),
-                Dialog::Appearance => appearance(app, ui),
+                Dialog::Design => design(app, ui),
                 Dialog::Update => update(app, ui),
                 Dialog::About => {
                     ui.horizontal(|ui| {
@@ -915,6 +959,7 @@ fn shortcuts(ui: &mut Ui) {
         ("- / + / Backspace", "slower / faster / normal speed"),
         ("Up / Down / M", "louder / quieter / mute"),
         ("0 / R", "whole picture / rotate"),
+        ("F12", "next design"),
         (
             "F / Ctrl+M / Ctrl+L",
             "full screen / mini player / playlist",

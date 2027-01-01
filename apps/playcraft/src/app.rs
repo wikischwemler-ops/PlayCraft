@@ -66,7 +66,7 @@ pub enum Dialog {
     Equalizer,
     Properties,
     Shortcuts,
-    Appearance,
+    Design,
     Update,
     About,
 }
@@ -807,6 +807,7 @@ impl App {
                 (true, _, Key::I) if playing_view => self.dialog = Some(Dialog::Properties),
                 (true, _, Key::E) => self.dialog = Some(Dialog::Equalizer),
                 (false, _, Key::F1) => self.dialog = Some(Dialog::Shortcuts),
+                (false, _, Key::F12) => crate::panels::next_design(self, ctx),
                 (false, _, Key::Escape) => {
                     if self.dialog.take().is_none() {
                         self.set_mode(ctx, Mode::Normal);
@@ -1294,6 +1295,8 @@ impl App {
         let right = Rect::from_min_max(Pos2::new(edge, low.top()), low.max);
         let mut ui_right = ui.new_child(part(right, rtl));
         let u = &mut ui_right;
+        // the button "Design" stands beside "Start page"; without room there, in the menu
+        let design = (if narrow { split } else { mid.left() - 8.0 }) - low.left() >= 267.0;
         let badge = matches!(self.updater.state(), Update::Available(_));
         if !mini {
             let more = icon_button(u, Icon::More, "More options", false, true);
@@ -1304,7 +1307,7 @@ impl App {
                     theme::danger(),
                 );
             }
-            crate::panels::more_menu(self, u, &more);
+            crate::panels::more_menu(self, u, &more, !design);
         }
         if !mini {
             let full = self.mode == Mode::Full;
@@ -1396,7 +1399,12 @@ impl App {
         if icon_button(u, Icon::Home, "Start page", false, true).clicked() {
             self.go_home(&ctx);
         }
-        self.speed_slider(u, left);
+        if design {
+            let b = u.add(egui::Button::new("Design").frame(false));
+            crate::panels::design_menu(self, u, &b, egui::AboveOrBelow::Above);
+        }
+        let used = u.min_rect().right() - left.left();
+        self.speed_slider(u, left.with_min_x(left.left() + used - 38.0));
     }
 
     /// Always visible: slow motion on the left, fast on the right, 1x marked.

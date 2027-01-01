@@ -1,46 +1,46 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 517" width="880" height="517" font-family="'Segoe UI', system-ui, -apple-system, 'Noto Sans', Helvetica, Arial, sans-serif"><title>The newest versions of PlayCraft</title>
-<path d="M134 26V428" stroke="#3d444d" stroke-width="2"/><circle cx="134" cy="26" r="6" fill="#4493f8"/><circle cx="134" cy="198" r="6" fill="#9198a1"/><circle cx="134" cy="313" r="6" fill="#9198a1"/><circle cx="134" cy="428" r="6" fill="#9198a1"/>
-<text x="110" y="33" font-size="20" fill="#f0f6fc" font-weight="600" text-anchor="end">v0.6.4</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 556" width="880" height="556" font-family="'Segoe UI', system-ui, -apple-system, 'Noto Sans', Helvetica, Arial, sans-serif"><title>The newest versions of PlayCraft</title>
+<path d="M134 26V467" stroke="#3d444d" stroke-width="2"/><circle cx="134" cy="26" r="6" fill="#4493f8"/><circle cx="134" cy="212" r="6" fill="#9198a1"/><circle cx="134" cy="352" r="6" fill="#9198a1"/><circle cx="134" cy="467" r="6" fill="#9198a1"/>
+<text x="110" y="33" font-size="20" fill="#f0f6fc" font-weight="600" text-anchor="end">v0.6.5</text>
 <text x="110" y="55" font-size="14" fill="#9198a1" text-anchor="end">Jan 1, 2027</text>
 <rect x="160" y="14" width="60" height="24" rx="12" fill="#13294b"/>
 <text x="190" y="31" font-size="14" fill="#4493f8" font-weight="600" text-anchor="middle">Latest</text>
-<text x="160" y="64" font-size="16" fill="#f0f6fc">Light by default, with seventeen colour themes to choose, among them Flow, which moves</text>
-<text x="160" y="89" font-size="16" fill="#f0f6fc">softly.</text>
-<rect x="160.5" y="106.5" width="209" height="28" rx="14" fill="#151b23" stroke="#3d444d"/>
-<circle cx="175" cy="120.5" r="4" fill="#3fb950"/>
-<text x="186" y="125.5" font-size="14" fill="#f0f6fc">Seventeen colour themes</text>
-<rect x="377.5" y="106.5" width="222" height="28" rx="14" fill="#151b23" stroke="#3d444d"/>
-<circle cx="392" cy="120.5" r="4" fill="#3fb950"/>
-<text x="403" y="125.5" font-size="14" fill="#f0f6fc">Light, dark or like Windows</text>
-<rect x="607.5" y="106.5" width="164" height="28" rx="14" fill="#151b23" stroke="#3d444d"/>
-<circle cx="622" cy="120.5" r="4" fill="#4493f8"/>
-<text x="633" y="125.5" font-size="14" fill="#f0f6fc">Light is the default</text>
-<text x="160" y="158" font-size="14" fill="#9198a1">New 2 · Changed 1</text>
-<text x="110" y="205" font-size="20" fill="#f0f6fc" font-weight="600" text-anchor="end">v0.6.3</text>
-<text x="110" y="227" font-size="14" fill="#9198a1" text-anchor="end">Dec 26, 2026</text>
-<text x="160" y="204" font-size="16" fill="#f0f6fc">The window fits every display from 13 to 27 inches.</text>
-<rect x="160.5" y="221.5" width="210" height="28" rx="14" fill="#151b23" stroke="#3d444d"/>
-<circle cx="175" cy="235.5" r="4" fill="#3fb950"/>
-<text x="186" y="240.5" font-size="14" fill="#f0f6fc">Window fits every display</text>
-<text x="160" y="273" font-size="14" fill="#9198a1">New 1</text>
-<text x="110" y="320" font-size="20" fill="#f0f6fc" font-weight="600" text-anchor="end">v0.6.2</text>
-<text x="110" y="342" font-size="14" fill="#9198a1" text-anchor="end">Dec 26, 2026</text>
-<text x="160" y="319" font-size="16" fill="#f0f6fc">AI programs can look into videos and songs and measure them.</text>
-<rect x="160.5" y="336.5" width="115" height="28" rx="14" fill="#151b23" stroke="#3d444d"/>
-<circle cx="175" cy="350.5" r="4" fill="#3fb950"/>
-<text x="186" y="355.5" font-size="14" fill="#f0f6fc">MCP server</text>
-<text x="160" y="388" font-size="14" fill="#9198a1">New 1</text>
-<text x="110" y="435" font-size="20" fill="#f0f6fc" font-weight="600" text-anchor="end">v0.6.1</text>
-<text x="110" y="457" font-size="14" fill="#9198a1" text-anchor="end">Dec 23, 2026</text>
-<text x="160" y="434" font-size="16" fill="#f0f6fc">The wheel moves a running video by seconds, a paused one picture by picture.</text>
-<rect x="160.5" y="451.5" width="212" height="28" rx="14" fill="#151b23" stroke="#3d444d"/>
-<circle cx="175" cy="465.5" r="4" fill="#3fb950"/>
-<text x="186" y="470.5" font-size="14" fill="#f0f6fc">Exact time in thousandths</text>
-<rect x="380.5" y="451.5" width="234" height="28" rx="14" fill="#151b23" stroke="#3d444d"/>
-<circle cx="395" cy="465.5" r="4" fill="#4493f8"/>
-<text x="406" y="470.5" font-size="14" fill="#f0f6fc">Wheel moves running videos</text>
-<rect x="622.5" y="451.5" width="217" height="28" rx="14" fill="#151b23" stroke="#3d444d"/>
-<circle cx="637" cy="465.5" r="4" fill="#4493f8"/>
-<text x="648" y="470.5" font-size="14" fill="#f0f6fc">Volume only over its slider</text>
-<text x="160" y="503" font-size="14" fill="#9198a1">New 1 · Changed 2</text>
+<text x="160" y="64" font-size="16" fill="#f0f6fc">One menu, Design, for light, dark and all colours, the same in every program.</text>
+<rect x="160.5" y="81.5" width="264" height="28" rx="14" fill="#151b23" stroke="#3d444d"/>
+<circle cx="175" cy="95.5" r="4" fill="#3fb950"/>
+<text x="186" y="100.5" font-size="14" fill="#f0f6fc">Menu Design in the main window</text>
+<rect x="432.5" y="81.5" width="193" height="28" rx="14" fill="#151b23" stroke="#3d444d"/>
+<circle cx="447" cy="95.5" r="4" fill="#3fb950"/>
+<text x="458" y="100.5" font-size="14" fill="#f0f6fc">F12 for the next design</text>
+<rect x="160.5" y="120.5" width="409" height="28" rx="14" fill="#151b23" stroke="#3d444d"/>
+<circle cx="175" cy="134.5" r="4" fill="#3fb950"/>
+<text x="186" y="139.5" font-size="14" fill="#f0f6fc">Design on the start page and beside the player buttons</text>
+<text x="160" y="172" font-size="14" fill="#9198a1">New 3</text>
+<text x="110" y="219" font-size="20" fill="#f0f6fc" font-weight="600" text-anchor="end">v0.6.4</text>
+<text x="110" y="241" font-size="14" fill="#9198a1" text-anchor="end">Jan 1, 2027</text>
+<text x="160" y="218" font-size="16" fill="#f0f6fc">Light by default, with seventeen colour themes to choose, among them Flow, which moves</text>
+<text x="160" y="243" font-size="16" fill="#f0f6fc">softly.</text>
+<rect x="160.5" y="260.5" width="209" height="28" rx="14" fill="#151b23" stroke="#3d444d"/>
+<circle cx="175" cy="274.5" r="4" fill="#3fb950"/>
+<text x="186" y="279.5" font-size="14" fill="#f0f6fc">Seventeen colour themes</text>
+<rect x="377.5" y="260.5" width="221" height="28" rx="14" fill="#151b23" stroke="#3d444d"/>
+<circle cx="392" cy="274.5" r="4" fill="#3fb950"/>
+<text x="403" y="279.5" font-size="14" fill="#f0f6fc">Light, dark or like Windows</text>
+<rect x="606.5" y="260.5" width="164" height="28" rx="14" fill="#151b23" stroke="#3d444d"/>
+<circle cx="621" cy="274.5" r="4" fill="#4493f8"/>
+<text x="632" y="279.5" font-size="14" fill="#f0f6fc">Light is the default</text>
+<text x="160" y="312" font-size="14" fill="#9198a1">New 2 · Changed 1</text>
+<text x="110" y="359" font-size="20" fill="#f0f6fc" font-weight="600" text-anchor="end">v0.6.3</text>
+<text x="110" y="381" font-size="14" fill="#9198a1" text-anchor="end">Dec 26, 2026</text>
+<text x="160" y="358" font-size="16" fill="#f0f6fc">The window fits every display from 13 to 27 inches.</text>
+<rect x="160.5" y="375.5" width="210" height="28" rx="14" fill="#151b23" stroke="#3d444d"/>
+<circle cx="175" cy="389.5" r="4" fill="#3fb950"/>
+<text x="186" y="394.5" font-size="14" fill="#f0f6fc">Window fits every display</text>
+<text x="160" y="427" font-size="14" fill="#9198a1">New 1</text>
+<text x="110" y="474" font-size="20" fill="#f0f6fc" font-weight="600" text-anchor="end">v0.6.2</text>
+<text x="110" y="496" font-size="14" fill="#9198a1" text-anchor="end">Dec 26, 2026</text>
+<text x="160" y="473" font-size="16" fill="#f0f6fc">AI programs can look into videos and songs and measure them.</text>
+<rect x="160.5" y="490.5" width="115" height="28" rx="14" fill="#151b23" stroke="#3d444d"/>
+<circle cx="175" cy="504.5" r="4" fill="#3fb950"/>
+<text x="186" y="509.5" font-size="14" fill="#f0f6fc">MCP server</text>
+<text x="160" y="542" font-size="14" fill="#9198a1">New 1</text>
 </svg>
