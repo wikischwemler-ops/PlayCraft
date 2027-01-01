@@ -210,7 +210,7 @@ impl App {
         };
         app.list.repeat = app.cfg.repeat;
         app.list.set_shuffle(app.cfg.shuffle, seed());
-        if app.cfg.check_updates {
+        if app.cfg.check_updates && !crate::wikihub::updates_us() {
             app.updater.check(&cc.egui_ctx, true);
         }
         app.sort_old_folders();

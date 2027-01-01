@@ -3,6 +3,11 @@
 # then the changes: "+" new, "~" changed, "!" fixed.
 # After a change run: python tools/make_version_line.py
 
+0.6.6 2027-01-01
+Updates in one place: WikiHub shows them for all programs.
++ Works with WikiHub, which shows the updates of all programs
+~ Does not look for updates on its own while WikiHub does
+
 0.6.5 2027-01-01
 One menu, Design, for light, dark and all colours, the same in every program.
 + Menu Design in the main window

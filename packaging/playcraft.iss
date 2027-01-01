@@ -71,6 +71,7 @@ en.HowSub=Four steps - everything works with the mouse.
 Source: "howto\frame-*.bmp"; Flags: dontcopy
 Source: "..\target\release\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\target\installer\playcraft.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "wikihub.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\THIRD-PARTY-LICENSES.txt"; DestDir: "{app}"; Flags: ignoreversion
 

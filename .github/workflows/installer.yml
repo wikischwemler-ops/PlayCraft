@@ -38,6 +38,10 @@ jobs:
             }
             "$($exe.Name) ok"
           }
+          # What WikiHub asks; the pipe lets PowerShell wait for a program with a window.
+          $said = (& "$dir\PlayCraft.exe" --version | Out-String).Trim()
+          if ("PlayCraft-Setup-$said.exe" -ne $setup.Name) { throw "--version says '$said', the setup is $($setup.Name)" }
+          if (-not (Test-Path "$dir\wikihub.json")) { throw 'wikihub.json is missing' }
           Start-Sleep 5
           Get-Process PlayCraft -ErrorAction SilentlyContinue | Stop-Process -Force
           $u = Start-Process -PassThru "$dir\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES'
