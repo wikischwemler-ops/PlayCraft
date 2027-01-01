@@ -3,6 +3,12 @@
 # then the changes: "+" new, "~" changed, "!" fixed.
 # After a change run: python tools/make_version_line.py
 
+0.6.4 2027-01-01
+Light by default, with seventeen colour themes to choose, among them Flow, which moves softly.
++ Seventeen colour themes
++ Light, dark or like Windows
+~ Light is the default
+
 0.6.3 2026-12-26
 The window fits every display from 13 to 27 inches.
 + Window fits every display

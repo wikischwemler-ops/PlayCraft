@@ -1,0 +1,25 @@
+name: Installer
+# Builds the files of a release on a clean Windows. It publishes nothing.
+on:
+  pull_request:
+    paths: ["Cargo.toml", ".github/workflows/installer.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install pillow
+      - name: Inno Setup
+        run: if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+      - run: powershell -ExecutionPolicy Bypass -File tools\build_installer.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: |
+            target/installer/*.exe
+            target/installer/SHA256SUMS.txt
+          if-no-files-found: error
