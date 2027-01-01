@@ -1,5 +1,6 @@
 name: Installer
-# Builds the files of a release on a clean Windows. It publishes nothing.
+# Builds the files of a release on a clean Windows and installs them once. Started by hand, it
+# adds them to the draft release of this version, if there is one. It never publishes.
 on:
   pull_request:
     paths: ["Cargo.toml", ".github/workflows/installer.yml"]
@@ -20,6 +21,21 @@ jobs:
         run: if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
       - run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --force-non-host
       - run: powershell -ExecutionPolicy Bypass -File tools\build_installer.ps1
+      - name: Install it, look at the programs, remove it
+        run: |
+          $setup = Get-ChildItem target\installer\PlayCraft-Setup-*.exe | Select-Object -First 1
+          $dir = "$env:RUNNER_TEMP\try"
+          $p = Start-Process -Wait -PassThru $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$dir"
+          if ($p.ExitCode -ne 0) { throw "setup ended with $($p.ExitCode)" }
+          if (-not (Test-Path "$dir\PlayCraft.exe")) { throw 'PlayCraft.exe is missing' }
+          foreach ($exe in Get-ChildItem $dir\*.exe, target\installer\*-mcp.exe -ErrorAction SilentlyContinue) {
+            $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe.FullName))
+            foreach ($dll in 'VCRUNTIME140', 'libgcc_s', 'libwinpthread', 'libunwind.dll') {
+              if ($text.Contains($dll) -and $exe.Name -notlike 'unins*') { throw "$($exe.Name) needs $dll" }
+            }
+            "$($exe.Name) ok"
+          }
+          Start-Process -Wait "$dir\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES'
       - uses: actions/upload-artifact@v4
         with:
           name: release
@@ -27,3 +43,24 @@ jobs:
             target/installer/*.exe
             target/installer/SHA256SUMS.txt
           if-no-files-found: error
+  draft:
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: files
+      - run: |
+          tag="v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          if [ "$(gh release view "$tag" --json isDraft --jq .isDraft)" != true ]; then
+            echo "$tag has no draft release, nothing to add"; exit 0
+          fi
+          gh release upload "$tag" files/* --clobber
