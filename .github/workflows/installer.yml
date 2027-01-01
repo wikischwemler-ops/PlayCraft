@@ -10,11 +10,15 @@ jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 90
+    env:
+      # The rustup of the runner does not take this name from rust-toolchain.toml.
+      RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-gnu
     steps:
       - uses: actions/checkout@v4
       - run: pip install pillow
       - name: Inno Setup
         run: if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+      - run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --force-non-host
       - run: powershell -ExecutionPolicy Bypass -File tools\build_installer.ps1
       - uses: actions/upload-artifact@v4
         with:
