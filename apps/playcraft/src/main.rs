@@ -18,12 +18,16 @@ mod uitest;
 mod updater;
 mod video;
 mod visual;
+mod wikihub;
 mod window_fit;
 
 use eframe::egui;
 use std::path::PathBuf;
 
 fn main() -> eframe::Result<()> {
+    if wikihub::say_version() {
+        return Ok(());
+    }
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     // helper call of the installer build
     if args.first().is_some_and(|a| a == "--write-icon") {
