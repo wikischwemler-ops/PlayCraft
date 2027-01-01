@@ -22,7 +22,7 @@ A fast player for videos and music on Windows 11, written in Rust.
 ![The same player in the dark mode](images/window-music-dark.png)
 *The dark mode.*
 
-![The window Appearance with light, dark, like Windows and six colour themes](images/window-appearance.png)
+![The window Appearance with light, dark, like Windows and the colour themes](images/window-appearance.png)
 *Light, dark or like Windows, in many colour themes.*
 
 ![The equalizer with the spectrum above its sliders](images/window-equalizer.png)
