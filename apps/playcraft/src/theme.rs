@@ -407,8 +407,11 @@ pub fn sized_button(
         },
     );
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, tip));
-    if enabled && (resp.hovered() || resp.has_focus()) {
-        ui.painter().rect_filled(r, 6.0, hover());
+    let over = enabled && (resp.hovered() || resp.has_focus());
+    let shown = crate::motion::under(ui.ctx(), resp.id, over);
+    if shown > 0.0 {
+        ui.painter()
+            .rect_filled(r, 6.0, hover().gamma_multiply(shown));
     }
     let col = match (enabled, active) {
         (false, _) => line(),
